@@ -200,6 +200,9 @@ func (s *state) prepareReplacement(ctx context.Context, token, match string, op 
 	}
 	op.oldDevice, op.oldInode = inodeIdentity(stat)
 	op.actor = user.ID
+	if status, err := attachSyncUpload(ctx, tx, op.preparedCreate); status != http.StatusOK || err != nil {
+		return status, err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO prepared_replacements VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		op.resource, op.relative, old.Revision, op.oldDevice, op.oldInode, op.Revision, op.Digest, op.Size,
 		op.device, op.inode, op.actor, op.owner, op.reservation); err != nil {
@@ -317,6 +320,9 @@ func (s *state) finishReplacement(ctx context.Context, tx *sql.Tx, stage *os.Fil
 			op.old.Digest, op.old.Size, stageDevice, stageInode, op.oldDevice, op.oldInode)
 	}
 	if err != nil {
+		return err
+	}
+	if err := finishSyncUpload(ctx, tx, op.indexedRevision); err != nil {
 		return err
 	}
 	return forgetReplacement(ctx, tx, op.Revision)

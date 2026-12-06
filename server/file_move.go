@@ -189,6 +189,9 @@ func (s *state) checkMove(ctx context.Context, token, match string, op *prepared
 	if err := saveMoveQuota(ctx, tx, op.item.Revision, reservation); err != nil {
 		return old, 0, err
 	}
+	if status, err := attachSyncMutation(ctx, tx, op.item.Revision); status != http.StatusOK || err != nil {
+		return old, status, err
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_moves VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 		op.source.resource, op.source.relative, op.source.revision, op.destination.resource, op.destination.relative,
 		op.item.Revision, op.item.Digest, op.item.Size, op.device, op.inode, op.actor); err != nil {
@@ -331,6 +334,9 @@ func finishMove(ctx context.Context, tx *sql.Tx, op preparedMove) error {
 		}
 	}
 	if err := releaseMoveQuota(ctx, tx, op.item.Revision); err != nil {
+		return err
+	}
+	if err := finishSyncMutation(ctx, tx, op.item.Revision, http.StatusCreated, op.item); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM prepared_moves WHERE revision=?", op.item.Revision)

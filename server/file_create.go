@@ -79,6 +79,7 @@ func openDataDirectory(root *os.File, name string) (*os.File, error) {
 
 type preparedCreate struct {
 	indexedRevision
+	upload             *uploadTransfer
 	resource, relative string
 	actor              int64
 	device, inode      string
@@ -308,6 +309,12 @@ func (s *state) prepareCreate(ctx context.Context, token string, op *preparedCre
 		return 0, err
 	}
 	op.actor = user.ID
+	if status, err := attachSyncUpload(ctx, tx, *op); status != http.StatusOK || err != nil {
+		return status, err
+	}
+	if status, err := attachSyncMutation(ctx, tx, op.Revision); status != http.StatusOK || err != nil {
+		return status, err
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_creates VALUES (?,?,?,?,?,?,?,?)",
 		op.resource, op.relative, op.Revision, op.Digest, op.Size, op.actor, op.device, op.inode); err != nil {
 		return 0, err
@@ -420,6 +427,12 @@ func finishCreate(ctx context.Context, tx *sql.Tx, op preparedCreate) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO file_owners VALUES(?,?,?) ON CONFLICT DO NOTHING", op.resource, op.relative, op.actor); err != nil {
+		return err
+	}
+	if err := finishSyncUpload(ctx, tx, op.indexedRevision); err != nil {
+		return err
+	}
+	if err := finishSyncMutation(ctx, tx, op.Revision, http.StatusCreated, op.indexedRevision); err != nil {
 		return err
 	}
 	return removePrepared(ctx, tx, op.Revision)

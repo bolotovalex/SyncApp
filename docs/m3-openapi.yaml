@@ -5,6 +5,227 @@ info:
 security:
   - bearer: []
 paths:
+  /api/v1/storage/{resource}/{path}:
+    parameters:
+      - $ref: '#/components/parameters/resource'
+      - $ref: '#/components/parameters/path'
+      - $ref: '#/components/parameters/idempotencyKey'
+      - $ref: '#/components/parameters/ifMatch'
+    delete:
+      operationId: deleteFile
+      responses:
+        '204': {description: File moved to trash}
+        '409': {description: Revision conflict or idempotency key mismatch}
+        '410': {description: Stored outcome expired}
+        '503': {description: Pending recovery or storage unavailable}
+  /api/v1/storage-folders/{resource}/{path}:
+    parameters:
+      - $ref: '#/components/parameters/resource'
+      - $ref: '#/components/parameters/path'
+      - $ref: '#/components/parameters/idempotencyKey'
+    put:
+      operationId: createFolder
+      parameters:
+        - $ref: '#/components/parameters/ifAbsent'
+      responses:
+        '201': {$ref: '#/components/responses/FolderRevision'}
+        '409': {description: Destination conflict or idempotency key mismatch}
+        '410': {description: Stored outcome expired}
+        '503': {description: Pending recovery or storage unavailable}
+    delete:
+      operationId: deleteFolder
+      parameters:
+        - $ref: '#/components/parameters/ifMatch'
+        - name: recursive
+          in: query
+          schema: {type: boolean, default: false}
+      responses:
+        '204': {description: Folder moved to trash}
+        '409': {description: Revision conflict or idempotency key mismatch}
+        '410': {description: Stored outcome expired}
+        '503': {description: Pending recovery or storage unavailable}
+  /api/v1/storage-move/{resource}/{path}:
+    parameters:
+      - $ref: '#/components/parameters/resource'
+      - $ref: '#/components/parameters/path'
+      - $ref: '#/components/parameters/idempotencyKey'
+      - $ref: '#/components/parameters/ifMatch'
+    post:
+      operationId: moveFile
+      requestBody: {$ref: '#/components/requestBodies/Move'}
+      responses:
+        '201': {$ref: '#/components/responses/FileRevision'}
+        '409': {description: Revision conflict or idempotency key mismatch}
+        '410': {description: Stored outcome expired}
+        '503': {description: Pending recovery or storage unavailable}
+  /api/v1/storage-folder-move/{resource}/{path}:
+    parameters:
+      - $ref: '#/components/parameters/resource'
+      - $ref: '#/components/parameters/path'
+      - $ref: '#/components/parameters/idempotencyKey'
+      - $ref: '#/components/parameters/ifMatch'
+    post:
+      operationId: moveFolder
+      requestBody: {$ref: '#/components/requestBodies/Move'}
+      responses:
+        '201': {$ref: '#/components/responses/FolderRevision'}
+        '409': {description: Revision conflict or idempotency key mismatch}
+        '410': {description: Stored outcome expired}
+        '503': {description: Pending recovery or storage unavailable}
+  /api/v1/storage-restore/{resource}/{path}:
+    parameters:
+      - $ref: '#/components/parameters/resource'
+      - $ref: '#/components/parameters/path'
+      - $ref: '#/components/parameters/idempotencyKey'
+      - $ref: '#/components/parameters/ifAbsent'
+    post:
+      operationId: restoreFile
+      requestBody: {$ref: '#/components/requestBodies/Restore'}
+      responses:
+        '201': {$ref: '#/components/responses/FileRevision'}
+        '409': {description: Destination conflict or idempotency key mismatch}
+        '410': {description: Stored outcome expired}
+        '503': {description: Pending recovery or storage unavailable}
+  /api/v1/storage-folder-restore/{resource}/{path}:
+    parameters:
+      - $ref: '#/components/parameters/resource'
+      - $ref: '#/components/parameters/path'
+      - $ref: '#/components/parameters/idempotencyKey'
+      - $ref: '#/components/parameters/ifAbsent'
+    post:
+      operationId: restoreFolder
+      requestBody: {$ref: '#/components/requestBodies/Restore'}
+      responses:
+        '201': {$ref: '#/components/responses/FolderRevision'}
+        '409': {description: Destination conflict or idempotency key mismatch}
+        '410': {description: Stored outcome expired}
+        '503': {description: Pending recovery or storage unavailable}
+  /api/v1/sync/uploads/{upload}:
+    parameters:
+      - $ref: '#/components/parameters/upload'
+    put:
+      operationId: beginUpload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UploadRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/UploadStatus'}
+        '400': {description: Invalid identifier or manifest}
+        '401': {description: Authentication required}
+        '403': {description: Write access denied}
+        '409': {description: Identifier was used for a different request}
+        '410': {description: Transfer expired}
+        '429': {description: Upload limit reached}
+        '503': {description: Storage unavailable}
+    get:
+      operationId: readUpload
+      responses:
+        '200': {$ref: '#/components/responses/UploadStatus'}
+        '400': {description: Invalid identifier}
+        '401': {description: Authentication required}
+        '403': {description: Write access denied}
+        '404': {description: Transfer unavailable to this device}
+        '410': {description: Transfer expired}
+        '503': {description: Storage unavailable}
+    delete:
+      operationId: cancelUpload
+      responses:
+        '204': {description: Transfer canceled}
+        '400': {description: Invalid identifier}
+        '401': {description: Authentication required}
+        '403': {description: Write access denied}
+        '404': {description: Transfer unavailable to this device}
+        '409': {description: Publication is pending or already committed}
+        '410': {description: Transfer expired}
+        '503': {description: Storage unavailable}
+  /api/v1/sync/uploads/{upload}/blocks/{index}:
+    parameters:
+      - $ref: '#/components/parameters/upload'
+      - name: index
+        in: path
+        required: true
+        schema: {type: integer, minimum: 0}
+    put:
+      operationId: writeUploadBlock
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '204': {description: Block verified and stored}
+        '400': {description: Invalid identifier or block index}
+        '401': {description: Authentication required}
+        '403': {description: Write access denied}
+        '404': {description: Transfer unavailable to this device}
+        '410': {description: Transfer expired}
+        '413': {description: Block size limit exceeded}
+        '415': {description: Unsupported content encoding}
+        '422': {description: Block length or digest mismatch}
+        '429': {description: Transfer limit reached}
+        '503': {description: Storage unavailable}
+  /api/v1/sync/uploads/{upload}/commit:
+    parameters:
+      - $ref: '#/components/parameters/upload'
+    post:
+      operationId: commitUpload
+      responses:
+        '200':
+          description: Published revision or its stored outcome
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Revision'}
+        '400': {description: Invalid identifier or nonempty request body}
+        '401': {description: Authentication required}
+        '403': {description: Write access denied}
+        '404': {description: Transfer or destination parent unavailable}
+        '409': {description: Revision conflict}
+        '410': {description: Transfer or stored outcome expired}
+        '422': {description: Missing or corrupt block or whole-file digest mismatch}
+        '429': {description: Concurrent publication limit reached}
+        '503': {description: Publication pending recovery or storage unavailable}
+        '507': {description: Quota or storage capacity exceeded}
+  /api/v1/sync/download/{resource}/{path}:
+    parameters:
+      - $ref: '#/components/parameters/resource'
+      - name: path
+        in: path
+        required: true
+        description: Relative file path, with each component URL-encoded separately.
+        schema: {type: string}
+    get:
+      operationId: readDownload
+      parameters:
+        - name: revision
+          in: query
+          schema: {type: string}
+        - name: block
+          in: query
+          description: Zero-based block index. Requires an explicit revision.
+          schema: {type: integer, minimum: 0}
+      responses:
+        '200':
+          description: Verified block bytes or a revision-bound manifest
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+            application/json:
+              schema:
+                type: object
+                required: [revision, manifest]
+                properties:
+                  revision: {type: string}
+                  manifest: {$ref: '#/components/schemas/Manifest'}
+        '400': {description: Invalid path or request parameters}
+        '401': {description: Authentication required}
+        '403': {description: Read access denied}
+        '404': {description: Revision unavailable}
+        '413': {description: File exceeds block download limit}
+        '416': {description: Block index out of range}
+        '429': {description: Transfer limit reached}
+        '503': {description: Storage unavailable or retained bytes failed verification}
   /api/v1/sync/events/{resource}:
     parameters:
       - $ref: '#/components/parameters/resource'
@@ -111,6 +332,33 @@ components:
   securitySchemes:
     bearer: {type: http, scheme: bearer}
   parameters:
+    path:
+      name: path
+      in: path
+      required: true
+      description: Relative path, with each component URL-encoded separately.
+      schema: {type: string}
+    idempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Send for synchronization mutations and reuse only for identical retries.
+      schema: {type: string, pattern: '^[0-9a-f]{32}$'}
+    ifMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Exact quoted revision.
+      schema: {type: string}
+    ifAbsent:
+      name: If-None-Match
+      in: header
+      required: true
+      schema: {type: string, const: '*'}
+    upload:
+      name: upload
+      in: path
+      required: true
+      schema: {type: string, pattern: '^[0-9a-f]{32}$'}
     resource:
       name: resource
       in: path
@@ -120,7 +368,95 @@ components:
       name: limit
       in: query
       schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+  requestBodies:
+    Move:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [destination_resource, destination_path, destination_absent]
+            properties:
+              destination_resource: {type: string}
+              destination_path: {type: string}
+              destination_absent: {type: boolean, const: true}
+    Restore:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [source_path, revision]
+            properties:
+              source_path: {type: string}
+              revision: {type: string}
+  responses:
+    FileRevision:
+      description: Committed file revision
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Revision'}
+    FolderRevision:
+      description: Committed folder revision
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [revision]
+            properties:
+              revision: {type: string}
+    UploadStatus:
+      description: Missing block indexes or stored publication outcome
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              missing:
+                type: array
+                items: {type: integer, minimum: 0}
+              pending: {type: boolean}
+              outcome: {$ref: '#/components/schemas/Revision'}
+            oneOf:
+              - required: [missing, pending]
+              - required: [outcome]
   schemas:
+    UploadRequest:
+      type: object
+      required: [resource, path, manifest]
+      additionalProperties: false
+      properties:
+        resource: {type: string}
+        path: {type: string}
+        expected_revision: {type: string, minLength: 1, maxLength: 128}
+        expected_absent: {type: boolean, const: true}
+        manifest: {$ref: '#/components/schemas/Manifest'}
+      oneOf:
+        - required: [expected_revision]
+        - required: [expected_absent]
+    Manifest:
+      type: object
+      required: [version, size, digest, blocks]
+      properties:
+        version: {type: integer, const: 1}
+        size: {type: integer, format: int64, minimum: 0}
+        digest: {$ref: '#/components/schemas/Digest'}
+        blocks:
+          type: array
+          items:
+            type: object
+            required: [size, digest]
+            properties:
+              size: {type: integer, minimum: 1, maximum: 4194304}
+              digest: {$ref: '#/components/schemas/Digest'}
+    Digest: {type: string, pattern: '^[0-9a-f]{64}$'}
+    Revision:
+      type: object
+      required: [revision, digest, size]
+      properties:
+        revision: {type: string}
+        digest: {$ref: '#/components/schemas/Digest'}
+        size: {type: integer, format: int64, minimum: 0}
     SnapshotEntry:
       type: object
       required: [path, revision, directory]

@@ -7,7 +7,7 @@ Inspect the repository and acceptance evidence before changing milestone status.
 | M0 Design and prototypes | — | DONE |
 | M1 Server foundation | M0 | DONE |
 | M2 Durable storage | M1 | DONE |
-| M3 Sync protocol | M2 | IN PROGRESS |
+| M3 Sync protocol | M2 | DONE |
 | M4 Portable sync engine | M3 | NOT STARTED |
 | M5 Web client | M2, M3 | NOT STARTED |
 | M6 Windows client | M4 | NOT STARTED |
@@ -36,8 +36,8 @@ Gate: fresh install and restart preserve state; authentication, revocation and c
 Gate: fault injection at filesystem/database boundaries, external overwrite/delete recovery, permission and traversal tests; no acknowledged data loss under tested failure model.
 
 ## M3 — Sync protocol
-- [ ] OpenAPI contracts, snapshot/cursor pagination, journal replay, and recovery after cursor and idempotency outcome expiry per ADR 0012.
-- [ ] Block manifests, integrity checks, resumable upload/download, idempotent commit and cancellation per ADR 0020. Define block sizes, wire formats, cancellation and expiry in the M3 contract.
+- [x] OpenAPI contracts, snapshot/cursor pagination, journal replay, and recovery after cursor and idempotency outcome expiry per ADR 0012.
+- [x] Block manifests, integrity checks, resumable upload/download, idempotent commit and cancellation per ADR 0020. Define block sizes, wire formats, cancellation and expiry in the M3 contract.
 - [x] WebSocket hints with reconnect and missed-event handling.
 Gate: duplicate requests, stale revisions (409), interrupted transfers, corrupted blocks and missed hints tested. Server never resolves conflicts.
 
@@ -297,3 +297,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Added bearer-authenticated, resource-scoped WebSocket hints. Connections send a hint on connect and after observing new committed entries, recheck access, and close on server shutdown. Clients recover missed updates by replaying their saved journal cursor.
 - Linux vet and all eighteen tests passed, including live hints, reconnect and replay, denied cross-origin upgrades, revoked access, and server shutdown.
 - M3 remains in progress. Mutation idempotency and block transfers remain pending.
+
+### M3 acceptance — 2026-12-06
+
+- Implemented durable device-scoped block uploads, missing-block resumption, cancellation, per-block and assembled BLAKE3 verification, and revision-bound block downloads. Upload commit and supported metadata mutations store successful idempotency outcomes in the same SQLite transaction as the journal. Both outcome types use the sync retention policy.
+- All twenty Linux tests passed, including block upload restart, immutable download resumption after replacement, corrupt block and whole-file rejection, stale revisions, duplicate commits after journal failure, expired outcomes, permission changes, and WebSocket reconnect. The OpenAPI YAML and its local references were checked.

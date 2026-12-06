@@ -185,6 +185,9 @@ func (s *state) prepareFolder(ctx context.Context, token string, op *preparedFol
 		return 0, err
 	}
 	op.actor = user.ID
+	if status, err := attachSyncMutation(ctx, tx, op.revision); status != http.StatusOK || err != nil {
+		return status, err
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_folders(resource,path,revision,device,inode,actor) VALUES(?,?,?,?,?,?)",
 		op.resource, op.relative, op.revision, op.device, op.inode, op.actor); err != nil {
 		return 0, err
@@ -293,6 +296,9 @@ func (s *state) abortFolder(ctx context.Context, tx *sql.Tx, op preparedFolder, 
 
 func finishFolder(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
 	if err := publishFolderMetadata(ctx, tx, op); err != nil {
+		return err
+	}
+	if err := finishSyncMutation(ctx, tx, op.revision, http.StatusCreated, map[string]string{"revision": op.revision}); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM prepared_folders WHERE revision=?", op.revision)

@@ -18,12 +18,13 @@ import (
 )
 
 type state struct {
-	db             *sql.DB
-	id             string
-	passwordGate   passwordGate
-	storage        *fileStorage
-	syncEventSlots chan struct{}
-	shutdown       context.Context
+	db               *sql.DB
+	id               string
+	passwordGate     passwordGate
+	storage          *fileStorage
+	syncEventSlots   chan struct{}
+	uploadBlockSlots chan struct{}
+	shutdown         context.Context
 }
 
 func openState(ctx context.Context, root string) (*state, error) {
@@ -42,7 +43,10 @@ func openState(ctx context.Context, root string) (*state, error) {
 		db.Close()
 		return nil, err
 	}
-	return &state{db: db, id: id, syncEventSlots: make(chan struct{}, syncEventConnectionLimit), shutdown: ctx}, nil
+	return &state{
+		db: db, id: id, shutdown: ctx,
+		syncEventSlots: make(chan struct{}, syncEventConnectionLimit), uploadBlockSlots: make(chan struct{}, 8),
+	}, nil
 }
 
 func initializeState(ctx context.Context, db *sql.DB) (string, error) {
@@ -76,7 +80,7 @@ func initializeState(ctx context.Context, db *sql.DB) (string, error) {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO server_identity VALUES (1, ?)", rand.Text()); err != nil {
 			return "", err
 		}
-	case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20:
+	case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22:
 	default:
 		return "", fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
@@ -179,6 +183,16 @@ func initializeState(ctx context.Context, db *sql.DB) (string, error) {
 	}
 	if version < 20 {
 		if err := migrateSyncReads(ctx, tx); err != nil {
+			return "", err
+		}
+	}
+	if version < 21 {
+		if err := migrateSyncTransfers(ctx, tx); err != nil {
+			return "", err
+		}
+	}
+	if version < 22 {
+		if err := migrateSyncMutations(ctx, tx); err != nil {
 			return "", err
 		}
 	}

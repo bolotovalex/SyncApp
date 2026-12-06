@@ -126,6 +126,9 @@ func (s *state) prepareFolderDelete(ctx context.Context, token, match string, op
 		return 0, err
 	}
 	op.actor = user.ID
+	if status, err := attachSyncMutation(ctx, tx, op.revision); status != http.StatusOK || err != nil {
+		return status, err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO prepared_folders(resource,path,revision,device,inode,actor,old_revision,recursive)
 		VALUES(?,?,?,?,?,?,?,?)`, op.resource, op.relative, op.revision, op.device, op.inode, op.actor, op.oldRevision, op.recursive); err != nil {
 		return 0, err
@@ -218,6 +221,9 @@ func (s *state) matchesDeletedFolder(stage *os.File, op preparedFolder) bool {
 
 func finishFolderDelete(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
 	if err := retireFolderIndex(ctx, tx, op.indexedPath, op.oldRevision, op.actor); err != nil {
+		return err
+	}
+	if err := finishSyncMutation(ctx, tx, op.revision, http.StatusNoContent, nil); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM prepared_folders WHERE revision=?", op.revision)

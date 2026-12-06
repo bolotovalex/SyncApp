@@ -14,7 +14,7 @@ An expired journal checkpoint returns 410. Obtain a fresh snapshot and reconcile
 
 ## Retention
 
-Administrators can get and put `{"retention_days":30}` at `/api/v1/sync/policy`. The accepted range is 1–3650 days. Reads enforce the replay expiry immediately. A background cleanup removes the expired contiguous journal prefix and records the last removed sequence. Client mutation idempotency is a separate M3 deliverable.
+Administrators can get and put `{"retention_days":30}` at `/api/v1/sync/policy`. The accepted range is 1–3650 days. Reads enforce the replay expiry immediately. A background cleanup removes the expired contiguous journal prefix and records the last removed sequence. The same policy governs successful idempotency outcomes for [block transfers and metadata mutations](m3-transfers.md).
 
 ## WebSocket hints
 

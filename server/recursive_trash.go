@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path"
 	"sort"
@@ -213,6 +214,9 @@ func (s *state) finishFolderDeletion(ctx context.Context, tx *sql.Tx, stage *os.
 		if _, err := tx.ExecContext(ctx, "INSERT INTO staged_tree_cleanup VALUES(?,?)", op.revision, manifest); err != nil {
 			return err
 		}
+	}
+	if err := finishSyncMutation(ctx, tx, op.revision, http.StatusNoContent, nil); err != nil {
+		return err
 	}
 	_, err = tx.ExecContext(ctx, "DELETE FROM prepared_folders WHERE revision=?", op.revision)
 	return err

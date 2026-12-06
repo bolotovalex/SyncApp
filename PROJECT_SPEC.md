@@ -52,6 +52,6 @@ Provisional targets, not guarantees: idle server <=100 MB RAM, background Window
 
 Stage 1 uses `/healthz` and local logs for diagnostics. Prometheus integration and configurable bandwidth limits are deferred. The Windows client notifies users about conflicts and errors that require action, under [ADR 0019](docs/adr/0019-stage-1-operational-scope.md).
 
-The [block transfer design](docs/adr/0020-block-transfers.md) defines verified manifests, resumption, and revision-bound publication and downloads. Block sizes and wire details are pending in M3.
+The [block transfer design](docs/adr/0020-block-transfers.md) defines verified manifests, resumption, and revision-bound publication and downloads. The [M3 transfer contract](docs/m3-transfers.md) specifies block sizes, wire formats, and retention.
 
 [ADR 0021](docs/adr/0021-storage-and-sync-contracts.md) defines mutation preconditions, journal replay, idempotency, and path containment. Detailed recovery algorithms and database/API representations belong to M2 and M3. Final naming and Android engine integration are deferred to release preparation and M8 respectively. No full-text search, server-side sync conflict resolution, mass-deletion guard, integrated Samba or telemetry.

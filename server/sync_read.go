@@ -279,6 +279,13 @@ func (s *state) cleanSyncJournal(ctx context.Context, now time.Time) error {
 			return err
 		}
 	}
+	if err := cleanExpiredUploads(ctx, tx, now.Unix()); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_mutations
+		WHERE committed_at<=?-(SELECT retention_days*86400 FROM sync_state WHERE singleton=1)`, now.Unix()); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

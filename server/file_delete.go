@@ -125,6 +125,9 @@ func (s *state) prepareDelete(ctx context.Context, token, match string, op *prep
 		return 0, err
 	}
 	op.device, op.inode = inodeIdentity(stat)
+	if status, err := attachSyncMutation(ctx, tx, op.staged); status != http.StatusOK || err != nil {
+		return status, err
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_deletes VALUES (?,?,?,?,?,?,?)",
 		op.resource, op.relative, op.revision, op.staged, op.actor, op.device, op.inode); err != nil {
 		return 0, err
@@ -228,6 +231,9 @@ func (s *state) finishDelete(ctx context.Context, tx *sql.Tx, stage *os.File, op
 		staged = ""
 	}
 	if err := commitTrash(ctx, tx, op.indexedPath, op.revision, op.actor, staged); err != nil {
+		return err
+	}
+	if err := finishSyncMutation(ctx, tx, op.staged, http.StatusNoContent, nil); err != nil {
 		return err
 	}
 	return forgetDelete(ctx, tx, op.staged)

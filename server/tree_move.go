@@ -179,6 +179,9 @@ func (s *state) prepareTreeMove(ctx context.Context, token, match string, op *pr
 	if err != nil {
 		return nil, 0, err
 	}
+	if status, err := attachSyncMutation(ctx, tx, op.destination.revision); status != http.StatusOK || err != nil {
+		return nil, status, err
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_tree_moves VALUES(?,?,?,?,?,?,?,?,?,?)",
 		op.source.resource, op.source.relative, op.source.oldRevision, op.destination.resource, op.destination.relative,
 		op.destination.revision, op.source.device, op.source.inode, op.destination.actor, raw); err != nil {
@@ -377,6 +380,10 @@ func finishTreeMove(ctx context.Context, tx *sql.Tx, op preparedTreeMove, entrie
 		}
 	}
 	if err := releaseMoveQuota(ctx, tx, op.destination.revision); err != nil {
+		return err
+	}
+	if err := finishSyncMutation(ctx, tx, op.destination.revision, http.StatusCreated,
+		map[string]string{"revision": op.destination.revision}); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM prepared_tree_moves WHERE revision=?", op.destination.revision)
