@@ -38,14 +38,16 @@ Administrators can read and update the policy at `/api/v1/storage-policy/history
 
 | Mutation | Prepared record and publication | Recovery |
 | --- | --- | --- |
-| Replace an indexed file | Record the source revision and old and new content identities, with an independent copy of each. Preserve the displaced ordinary file during publication. | Commit the new revision only if the displaced and published identities match the record. Keep both copies and block affected paths if either identity is ambiguous. |
-| Delete to trash | Record the source revision, original path, actor, and retained revision. Move the ordinary file into private staging before committing the tombstone and trash entry. | If the recorded source remains in place, abort safely. If the recorded source is staged and the original path is absent, finish the tombstone. Preserve ambiguous content and block affected paths. |
 | Move within a filesystem | Record both paths, source revision, and expected-absent destination. Publish with a no-replace rename after checking both permission scopes. | Complete only when the expected source identity is present at the destination and the source path is absent. Treat other ambiguous combinations as pending reconciliation. |
 | Move between filesystems | Prepare a checked and synchronized destination copy and preserve the source bytes independently before either publication step. Confirm the destination before retiring the source. | Finish each publication step idempotently from the persisted record. If either path contains an unexpected identity, preserve the available bytes and block both paths. |
 
 Folder operations apply subtree revision preconditions to the entire affected tree. Trash entries must protect referenced copies from history cleanup before trash mutations are enabled.
 
 `DELETE /api/v1/storage/{resource}/{path...}` requires write access and the exact quoted `If-Match` revision. The server verifies both the working file and its retained copy, records the expected inode, then renames the working file into private staging. It commits the trash record and delete event only after the staging file and source directory are synchronized. Recovery aborts a deletion that did not move the expected file, finishes a verified staged deletion, and preserves both paths on ambiguity. A file changed externally must be reconciled before deletion against its newer revision.
+
+## Replace an indexed shared file
+
+Replacement uses the same raw-body `PUT` endpoint with the exact quoted `If-Match` revision. The server verifies the old working file and its retained copy and records both inode identities before atomically exchanging the working and staging paths. It commits only after verifying the new file and the displaced old file. The quota applies to the existing owner, or to the writer if the file had no charged owner. Growth reserves only its additional bytes while publication is pending. Recovery completes a verified exchange, aborts a verified unperformed exchange, and preserves both paths when their identities or digests disagree with the record.
 
 ## Periodic reconciliation of indexed files
 

@@ -175,4 +175,59 @@ func TestCreateQuotaAndRecovery(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(data, stagingDirectory, staged)); !os.IsNotExist(err) {
 		t.Fatal("expired trash staging was not removed")
 	}
+	old, err := currentRevision(ctx, s.db, "team", "two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace := func(revision, body string, want int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPut, "/api/v1/storage/team/two", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("If-Match", strconv.Quote(revision))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("replace status %d, want %d", w.Code, want)
+		}
+	}
+	replace("old", "new", 409)
+	replace(old.Revision, "12345678", 507)
+	if _, err := s.db.Exec(`CREATE TRIGGER stop_replace_commit BEFORE INSERT ON change_log
+		BEGIN SELECT RAISE(ABORT,'test replace failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	replace(old.Revision, "123456", 503)
+	identityRequest(t, h, "GET", "/api/v1/storage/team/two", token, "", 503)
+	if _, err := s.db.Exec("DROP TRIGGER stop_replace_commit"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.recoverReplacements(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := string(identityRequest(t, h, "GET", "/api/v1/storage/team/two", token, "", 200)); got != "123456" {
+		t.Fatal("replacement bytes did not survive recovery")
+	}
+	if got := string(identityRequest(t, h, "GET", "/api/v1/storage/team/two?revision="+old.Revision, token, "", 200)); got != "5678" {
+		t.Fatal("replacement lost old revision")
+	}
+	latest, err := currentRevision(ctx, s.db, "team", "two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace(old.Revision, "stale", 409)
+	replace(latest.Revision, "latest", 200)
+	latest, err = currentRevision(ctx, s.db, "team", "two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	working := filepath.Join(dir, "two")
+	if err := os.WriteFile(working, []byte("external edit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	replace(latest.Revision, "client", 409)
+	if got, err := os.ReadFile(working); err != nil || string(got) != "external edit" {
+		t.Fatal("replacement overwrote an external change")
+	}
 }

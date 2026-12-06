@@ -202,3 +202,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Implemented revision-checked shared-file deletion, private staging, original-path trash metadata, and repeatable recovery after interrupted deletion. Expiry removes verified private staged bytes and preserves staged content whose identity or digest cannot be verified.
 - `docker compose -f deployment/compose.yaml build` passed formatting, vet, and all ten Linux tests. Deletion coverage includes stale requests, interrupted journal commit, repeated recovery, quota release, and expired staging cleanup on temporary roots.
 - M2 remains in progress. Client-requested replacement and moves, directory mutations, discovery of new external paths, and inotify hints are pending.
+
+### M2 client-requested replacement — 2026-12-06
+
+- Implemented revision-checked replacement of shared files with a durable record and an atomic Linux path exchange. Preserved the displaced file, charged growth to the file owner, and added startup recovery for verified exchanges.
+- `docker compose -f deployment/compose.yaml build` passed formatting, vet, and all ten Linux tests. Replacement coverage includes stale requests, quota denial, a simulated journal failure after exchange, repeated recovery, historical reads, and preservation of an external edit.
+- M2 remains in progress. Moves, directory mutations, discovery of new external paths, and inotify hints are pending.

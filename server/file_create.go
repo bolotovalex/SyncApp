@@ -152,6 +152,7 @@ func preparedConflict(ctx context.Context, tx *sql.Tx, resource, relative string
 	var exists bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (
 		SELECT resource,path FROM prepared_creates UNION ALL SELECT resource,path FROM prepared_deletes
+		UNION ALL SELECT resource,path FROM prepared_replacements
 	) WHERE resource=?
 		AND (path=? OR substr(path,1,length(?)+1)=?||'/' OR substr(?,1,length(path)+1)=path||'/'))`,
 		resource, relative, relative, relative, relative).Scan(&exists)
@@ -183,13 +184,7 @@ func canCreate(ctx context.Context, tx *sql.Tx, user account, op preparedCreate,
 		}
 	}
 	if user.Quota != nil {
-		var usage int64
-		err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(size),0) FROM (
-			SELECT r.size FROM file_owners o
-			JOIN indexed_files i ON i.resource=o.resource AND i.path=o.path
-			JOIN file_revisions r ON r.revision=i.revision WHERE o.owner=?
-			UNION ALL SELECT size FROM prepared_creates WHERE actor=? AND revision<>?
-		)`, user.ID, user.ID, op.Revision).Scan(&usage)
+		usage, err := quotaUsage(ctx, tx, user.ID, op.Revision)
 		if err != nil {
 			return 0, err
 		}
@@ -204,6 +199,10 @@ func (s *state) createFile(w http.ResponseWriter, r *http.Request) {
 	resource, relative, ok := storageTarget(r)
 	if !ok {
 		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
+		return
+	}
+	if len(r.Header.Values("If-Match")) > 0 && len(r.Header.Values("If-None-Match")) == 0 {
+		s.replaceFile(w, r, resource, relative)
 		return
 	}
 	s.createSharedFile(w, r, resource, relative, r.ContentLength, func(ctx context.Context, op *preparedCreate) error {
@@ -241,15 +240,7 @@ func (s *state) createSharedFile(w http.ResponseWriter, r *http.Request, resourc
 	defer cancel()
 	err = stage(ctx, &op)
 	if err != nil {
-		var tooLarge *http.MaxBytesError
-		switch {
-		case errors.As(err, &tooLarge):
-			sendReply(w, reply{http.StatusRequestEntityTooLarge, nil}, nil)
-		case errors.Is(err, unix.ENOSPC), errors.Is(err, unix.EDQUOT):
-			sendReply(w, reply{http.StatusInsufficientStorage, nil}, nil)
-		default:
-			sendReply(w, reply{}, err)
-		}
+		sendStorageError(w, err)
 		return
 	}
 	status, err = s.prepareCreate(ctx, bearer(r), &op, true)
