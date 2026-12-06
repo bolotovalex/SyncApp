@@ -50,6 +50,14 @@ func (s *state) deleteFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := preparedFolder{indexedPath: indexedPath{resource: resource, relative: relative, revision: "folder-delete-" + rand.Text()}}
+	switch r.URL.Query().Get("recursive") {
+	case "":
+	case "true":
+		op.recursive = true
+	default:
+		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
+		return
+	}
 	status, err := s.prepareFolderDelete(r.Context(), bearer(r), r.Header.Get("If-Match"), &op)
 	if err == nil && status == http.StatusOK {
 		status, err = s.publishFolderDelete(r.Context(), bearer(r), op)
@@ -94,7 +102,7 @@ func (s *state) prepareFolderDelete(ctx context.Context, token, match string, op
 	if err != nil {
 		return 0, err
 	}
-	if descendants {
+	if descendants && !op.recursive {
 		return http.StatusConflict, nil
 	}
 	dir, err := openDataDirectory(s.storage.data, op.target())
@@ -102,16 +110,24 @@ func (s *state) prepareFolderDelete(ctx context.Context, token, match string, op
 		return http.StatusConflict, nil
 	}
 	defer dir.Close()
-	if !directoryEmpty(dir) {
+	if !op.recursive && !directoryEmpty(dir) {
 		return http.StatusConflict, nil
+	}
+	if op.recursive {
+		if _, err := s.verifyIndexedTree(ctx, tx, *op, dir); err != nil {
+			if errors.Is(err, errSourceChanged) {
+				return http.StatusConflict, nil
+			}
+			return 0, err
+		}
 	}
 	op.device, op.inode, err = directoryIdentity(dir)
 	if err != nil {
 		return 0, err
 	}
 	op.actor = user.ID
-	if _, err := tx.ExecContext(ctx, `INSERT INTO prepared_folders(resource,path,revision,device,inode,actor,old_revision)
-		VALUES(?,?,?,?,?,?,?)`, op.resource, op.relative, op.revision, op.device, op.inode, op.actor, op.oldRevision); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO prepared_folders(resource,path,revision,device,inode,actor,old_revision,recursive)
+		VALUES(?,?,?,?,?,?,?,?)`, op.resource, op.relative, op.revision, op.device, op.inode, op.actor, op.oldRevision, op.recursive); err != nil {
 		return 0, err
 	}
 	return http.StatusOK, tx.Commit()
@@ -147,7 +163,15 @@ func (s *state) publishFolderDelete(ctx context.Context, token string, op prepar
 	if err != nil {
 		return s.abortFolder(ctx, tx, op, http.StatusConflict)
 	}
-	verified := folderIdentityMatches(current, op) && directoryEmpty(current)
+	verified := folderIdentityMatches(current, op)
+	if !op.recursive {
+		verified = verified && directoryEmpty(current)
+	}
+	if op.recursive && verified {
+		if _, err := s.verifyIndexedTree(ctx, tx, op, current); err != nil {
+			verified = false
+		}
+	}
 	current.Close()
 	if !verified {
 		return s.abortFolder(ctx, tx, op, http.StatusConflict)
@@ -159,19 +183,21 @@ func (s *state) publishFolderDelete(ctx context.Context, token string, op prepar
 	if err != nil {
 		return 0, err
 	}
-	if !s.matchesDeletedFolder(op) {
+	if !op.recursive && !s.matchesDeletedFolder(op) {
 		return 0, errSourceChanged
 	}
 	if err := s.syncDelete(parent); err != nil {
 		return 0, err
 	}
-	if err := finishFolderDelete(ctx, tx, op); err != nil {
+	if err := s.finishFolderDeletion(ctx, tx, op); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	s.storage.discardFolder(op.revision)
+	if !op.recursive {
+		s.storage.discardFolder(op.revision)
+	}
 	return http.StatusNoContent, nil
 }
 
@@ -198,7 +224,7 @@ func retireFolderIndex(ctx context.Context, tx *sql.Tx, item indexedPath, revisi
 		query string
 		args  []any
 	}{
-		{"INSERT INTO folder_trash VALUES(?,?,?,?)", []any{revision, item.resource, item.relative, now}},
+		{"INSERT INTO folder_trash(revision,resource,path,deleted_at) VALUES(?,?,?,?)", []any{revision, item.resource, item.relative, now}},
 		{"DELETE FROM folder_revisions WHERE resource=? AND path=? AND revision=?", []any{item.resource, item.relative, revision}},
 		{`INSERT INTO change_log(resource,path,revision,actor,committed_at,kind,is_directory)
 		 VALUES(?,?,?,?,?,'delete',1)`, []any{item.resource, item.relative, revision, actor, now}},
@@ -211,6 +237,9 @@ func retireFolderIndex(ctx context.Context, tx *sql.Tx, item indexedPath, revisi
 }
 
 func (s *state) recoverFolderDelete(ctx context.Context, op preparedFolder) error {
+	if op.recursive {
+		return s.recoverRecursiveDelete(ctx, op)
+	}
 	if !s.matchesDeletedFolder(op) {
 		staged, err := openDataDirectory(s.storage.staging, op.revision)
 		if err == nil {
@@ -289,14 +318,17 @@ func (s *state) authorizeFolderRestore(ctx context.Context, token, resource, rel
 	if err != nil || status != http.StatusOK {
 		return status, err
 	}
-	var exists bool
-	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM folder_trash WHERE resource=? AND path=? AND revision=?)",
-		resource, relative, revision).Scan(&exists)
+	var recursive bool
+	err = tx.QueryRowContext(ctx, "SELECT recursive FROM folder_trash WHERE resource=? AND path=? AND revision=?",
+		resource, relative, revision).Scan(&recursive)
+	if errors.Is(err, sql.ErrNoRows) {
+		return http.StatusNotFound, nil
+	}
 	if err != nil {
 		return 0, err
 	}
-	if !exists {
-		return http.StatusNotFound, nil
+	if recursive {
+		return http.StatusConflict, nil
 	}
 	return http.StatusOK, nil
 }

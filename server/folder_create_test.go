@@ -172,4 +172,62 @@ func TestFolderCreationRecoveryAndAncestorRevision(t *testing.T) {
 	}
 	create("pages/new", 201)
 	next(409)
+
+	staleTree := create("tree", 201)
+	create("tree/nested", 201)
+	fileRequest := httptest.NewRequest(http.MethodPut, "/api/v1/storage/team/tree/nested/file.txt", strings.NewReader("retained subtree bytes"))
+	fileRequest.Header.Set("Authorization", "Bearer "+token)
+	fileRequest.Header.Set("If-None-Match", "*")
+	fileResponse := httptest.NewRecorder()
+	h.ServeHTTP(fileResponse, fileRequest)
+	if fileResponse.Code != 201 {
+		t.Fatalf("tree file setup status %d", fileResponse.Code)
+	}
+	fileRevision := identityJSON[indexedRevision](t, fileResponse.Body.Bytes()).Revision
+	treeRevision := identityJSON[map[string]string](t, identityRequest(t, h, "GET", base+"tree", token, "", 200))["revision"]
+	recursiveDelete := func(revision string, want int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodDelete, base+"tree?recursive=true", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("If-Match", strconv.Quote(revision))
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, r)
+		if response.Code != want {
+			t.Fatalf("recursive delete: got %d, want %d", response.Code, want)
+		}
+	}
+	recursiveDelete(staleTree, 409)
+	external := filepath.Join(root, "tree", "external.txt")
+	if err := os.WriteFile(external, []byte("unindexed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	recursiveDelete(treeRevision, 409)
+	if err := os.Remove(external); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`CREATE TRIGGER stop_recursive_commit BEFORE INSERT ON change_log
+		WHEN NEW.kind='delete' BEGIN SELECT RAISE(ABORT,'test recursive failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	recursiveDelete(treeRevision, 503)
+	identityRequest(t, h, "GET", "/api/v1/storage/team/tree/nested/file.txt", token, "", 503)
+	if _, err := s.db.Exec("DROP TRIGGER stop_recursive_commit"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.recoverFolders(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	identityRequest(t, h, "GET", base+"tree", token, "", 404)
+	if err := s.cleanStagedTrees(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var pending int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM staged_tree_cleanup").Scan(&pending); err != nil || pending != 0 {
+		t.Fatal("verified staged tree was not cleaned")
+	}
+	if got := string(identityRequest(t, h, "GET", "/api/v1/storage/team/tree/nested/file.txt?revision="+fileRevision, token, "", 200)); got != "retained subtree bytes" {
+		t.Fatal("recursive delete did not preserve the retained file")
+	}
 }

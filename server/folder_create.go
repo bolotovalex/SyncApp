@@ -36,6 +36,7 @@ type preparedFolder struct {
 	device, inode string
 	actor         int64
 	oldRevision   string
+	recursive     bool
 }
 
 func (s *state) createFolder(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +250,7 @@ func finishFolder(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
 }
 
 func (s *state) recoverFolders(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, "SELECT resource,path,revision,device,inode,actor,old_revision FROM prepared_folders")
+	rows, err := s.db.QueryContext(ctx, "SELECT resource,path,revision,device,inode,actor,old_revision,recursive FROM prepared_folders")
 	if err != nil {
 		return err
 	}
@@ -257,7 +258,7 @@ func (s *state) recoverFolders(ctx context.Context) error {
 	var operations []preparedFolder
 	for rows.Next() {
 		var op preparedFolder
-		if err := rows.Scan(&op.resource, &op.relative, &op.revision, &op.device, &op.inode, &op.actor, &op.oldRevision); err != nil {
+		if err := rows.Scan(&op.resource, &op.relative, &op.revision, &op.device, &op.inode, &op.actor, &op.oldRevision, &op.recursive); err != nil {
 			return err
 		}
 		operations = append(operations, op)

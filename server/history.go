@@ -101,7 +101,10 @@ func (s *state) cleanHistory(ctx context.Context, now time.Time) error {
 			return err
 		}
 		if count == 0 {
-			return s.removeExpiredTrashStaging(ctx)
+			if err := s.removeExpiredTrashStaging(ctx); err != nil {
+				return err
+			}
+			return s.cleanStagedTrees(ctx)
 		}
 	}
 }

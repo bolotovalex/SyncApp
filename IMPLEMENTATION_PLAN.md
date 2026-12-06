@@ -243,3 +243,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Added owner-only personal resources backed by ordinary files under `/data/users/<account-id>`. Reused the revision, folder, and trash operations with a separate access check. Discovered external personal files count toward the owner's quota.
 - The Linux test suite passed all fourteen tests, including isolation from another account with administrator privileges, ordinary-file placement, external discovery, and quota denial.
 - M2 remains in progress. Recursive folder mutations, cross-filesystem moves, and transfers between personal and shared resources remain pending.
+
+### M2 recursive folder deletion — 2026-12-06
+
+- Added revision-checked recursive deletion of indexed trees, verified against ordinary and retained bytes. The atomic staging rename is recoverable. File and folder trash records and deletion journal entries commit together. Staging cleanup removes only recorded, verified contents.
+- All fourteen Linux tests passed, including stale subtree rejection, preservation of unindexed external files, interrupted journal commit, verified cleanup and revision reads from trash. Full-tree restore and moves remain pending.
