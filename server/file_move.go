@@ -93,7 +93,7 @@ func (s *state) moveFile(w http.ResponseWriter, r *http.Request) {
 		sendReply(w, reply{http.StatusConflict, nil}, nil)
 		return
 	}
-	file, stat, err := s.storage.openSource(op.source.target())
+	file, stat, err := s.storage.openWorkingSource(op.source.target())
 	if err == nil {
 		file.Close()
 	}
@@ -237,7 +237,10 @@ func (s *state) publishMove(ctx context.Context, token string, op preparedMove) 
 		return s.abortMove(ctx, tx, op, http.StatusConflict)
 	}
 	if errors.Is(err, unix.EXDEV) {
-		return s.abortMove(ctx, tx, op, http.StatusBadRequest)
+		if err := tx.Rollback(); err != nil {
+			return 0, err
+		}
+		return s.startCrossMove(ctx, token, op)
 	}
 	if err != nil {
 		return 0, err
@@ -255,11 +258,11 @@ func (s *state) publishMove(ctx context.Context, token string, op preparedMove) 
 }
 
 func (s *fileStorage) openMoveParents(op preparedMove) (*os.File, *os.File, error) {
-	source, err := openDataDirectory(s.data, path.Dir(op.source.target()))
+	source, err := s.openWorkingDirectory(path.Dir(op.source.target()))
 	if err != nil {
 		return nil, nil, err
 	}
-	destination, err := openDataDirectory(s.data, path.Dir(op.destination.target()))
+	destination, err := s.openWorkingDirectory(path.Dir(op.destination.target()))
 	if err != nil {
 		source.Close()
 		return nil, nil, err
@@ -275,7 +278,7 @@ func syncMoveParents(source, destination *os.File) error {
 }
 
 func (s *state) matchesMoveFile(ctx context.Context, op preparedMove, location indexedPath) bool {
-	file, stat, err := s.storage.openSource(location.target())
+	file, stat, err := s.storage.openWorkingSource(location.target())
 	if err != nil || !verifiedIdentity(ctx, file, stat, op.item, op.device, op.inode) {
 		return false
 	}
@@ -362,6 +365,13 @@ func (s *state) recoverMoves(ctx context.Context) error {
 }
 
 func (s *state) recoverMove(ctx context.Context, op preparedMove) error {
+	cross, err := s.loadCrossMove(ctx, op)
+	if err != nil {
+		return err
+	}
+	if cross != nil {
+		return s.recoverCrossMove(ctx, *cross)
+	}
 	moved := s.matchesMoveFile(ctx, op, op.destination) && s.storage.originalMissing(op.source)
 	if !moved && !s.matchesMoveFile(ctx, op, op.source) {
 		return nil

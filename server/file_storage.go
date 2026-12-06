@@ -133,7 +133,8 @@ func (s *fileStorage) close() {
 }
 
 func validStoragePath(path string) bool {
-	return path != "." && len(path) <= 4096 && fs.ValidPath(path) && !strings.ContainsAny(path, "\\\x00")
+	return path != "." && len(path) <= 4096 && fs.ValidPath(path) && !strings.ContainsAny(path, "\\\x00") &&
+		!strings.Contains("/"+path+"/", "/"+mountStageDirectory+"/")
 }
 
 func (s *fileStorage) openSource(path string) (*os.File, unix.Stat_t, error) {
@@ -174,7 +175,7 @@ func sourceFingerprint(stat unix.Stat_t) string {
 
 func (s *fileStorage) retainSource(ctx context.Context, path string) (indexedRevision, error) {
 	var result indexedRevision
-	source, before, err := s.openSource(path)
+	source, before, err := s.openWorkingSource(path)
 	if err != nil {
 		return result, err
 	}
@@ -196,7 +197,7 @@ func (s *fileStorage) retainSource(ctx context.Context, path string) (indexedRev
 	if err != nil {
 		return result, err
 	}
-	check, after, err := s.openSource(path)
+	check, after, err := s.openWorkingSource(path)
 	if err != nil {
 		return result, errSourceChanged
 	}

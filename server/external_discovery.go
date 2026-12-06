@@ -75,7 +75,7 @@ func (s *state) discoverDirectory(ctx context.Context, resource, relative string
 	if relative != "." {
 		target += "/" + relative
 	}
-	dir, err := openDataDirectory(s.storage.data, target)
+	dir, err := s.storage.openWorkingDirectory(target)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EXDEV) {
 		return nil
 	}
@@ -144,7 +144,7 @@ func (s *state) indexDiscoveredDirectory(ctx context.Context, target indexedPath
 	if err != nil {
 		return err
 	}
-	current, err := openDataDirectory(s.storage.data, target.target())
+	current, err := s.storage.openWorkingDirectory(target.target())
 	if err != nil {
 		return nil
 	}
@@ -245,7 +245,7 @@ func (s *state) indexDiscoveredFile(ctx context.Context, target indexedPath) err
 	if err != nil || pending {
 		return err
 	}
-	file, stat, err := s.storage.openSource(target.target())
+	file, stat, err := s.storage.openWorkingSource(target.target())
 	if err != nil {
 		return nil
 	}

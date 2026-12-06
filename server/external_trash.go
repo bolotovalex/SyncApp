@@ -183,7 +183,7 @@ func (s *state) reconcileExternalPath(ctx context.Context, item indexedPath) err
 	if !validStorageResource(item.resource) || !validStoragePath(item.relative) {
 		return nil
 	}
-	file, stat, err := s.storage.openSource(item.target())
+	file, stat, err := s.storage.openWorkingSource(item.target())
 	if errors.Is(err, fs.ErrNotExist) && s.storage.originalMissing(item) {
 		return s.reconcileExternalDelete(ctx, item)
 	}
@@ -236,7 +236,7 @@ func (s *state) reconcileExternalOverwrite(ctx context.Context, candidate indexe
 	if err != nil || pending {
 		return err
 	}
-	file, stat, err := s.storage.openSource(candidate.target())
+	file, stat, err := s.storage.openWorkingSource(candidate.target())
 	if err != nil {
 		return nil
 	}
@@ -262,12 +262,12 @@ func (s *fileStorage) originalMissing(item indexedPath) bool {
 	if !validStorageResource(item.resource) || !validStoragePath(item.relative) {
 		return false
 	}
-	dir, err := openDataDirectory(s.data, resourceRoot(item.resource))
+	dir, err := s.openWorkingDirectory(resourceRoot(item.resource))
 	if err != nil {
 		return false
 	}
 	defer dir.Close()
-	file, _, err := s.openSource(item.target())
+	file, _, err := s.openWorkingSource(item.target())
 	if err == nil {
 		file.Close()
 		return false
@@ -276,7 +276,7 @@ func (s *fileStorage) originalMissing(item indexedPath) bool {
 		return false
 	}
 	// A missing or replaced resource root is ambiguous, not a series of file deletions.
-	current, err := openDataDirectory(s.data, resourceRoot(item.resource))
+	current, err := s.openWorkingDirectory(resourceRoot(item.resource))
 	if err != nil {
 		return false
 	}
