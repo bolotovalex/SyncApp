@@ -175,6 +175,7 @@ func TestFolderCreationRecoveryAndAncestorRevision(t *testing.T) {
 
 	staleTree := create("tree", 201)
 	create("tree/nested", 201)
+	create("tree/empty", 201)
 	fileRequest := httptest.NewRequest(http.MethodPut, "/api/v1/storage/team/tree/nested/file.txt", strings.NewReader("retained subtree bytes"))
 	fileRequest.Header.Set("Authorization", "Bearer "+token)
 	fileRequest.Header.Set("If-None-Match", "*")
@@ -230,4 +231,38 @@ func TestFolderCreationRecoveryAndAncestorRevision(t *testing.T) {
 	if got := string(identityRequest(t, h, "GET", "/api/v1/storage/team/tree/nested/file.txt?revision="+fileRevision, token, "", 200)); got != "retained subtree bytes" {
 		t.Fatal("recursive delete did not preserve the retained file")
 	}
+	restoreTree := func(want int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/storage-folder-restore/team/restored",
+			strings.NewReader(fmt.Sprintf(`{"source_path":"tree","revision":%q}`, treeRevision)))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("If-None-Match", "*")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("tree restore: got %d, want %d", w.Code, want)
+		}
+	}
+	identityRequest(t, h, "PUT", "/api/v1/users/1/quota", token, `{"quota_bytes":0}`, 204)
+	restoreTree(507)
+	identityRequest(t, h, "PUT", "/api/v1/users/1/quota", token, `{"quota_bytes":null}`, 204)
+	if _, err := s.db.Exec(`CREATE TRIGGER stop_restore_commit BEFORE INSERT ON change_log
+		WHEN NEW.path='restored/nested/file.txt' BEGIN SELECT RAISE(ABORT,'test restore failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	restoreTree(503)
+	identityRequest(t, h, "GET", base+"restored", token, "", 503)
+	if _, err := s.db.Exec("DROP TRIGGER stop_restore_commit"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.recoverFolders(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := string(identityRequest(t, h, "GET", "/api/v1/storage/team/restored/nested/file.txt", token, "", 200)); got != "retained subtree bytes" {
+		t.Fatal("aggregate restore did not recover file bytes")
+	}
+	identityRequest(t, h, "GET", base+"restored/empty", token, "", 200)
+	restoreTree(409)
 }

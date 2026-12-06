@@ -145,6 +145,7 @@ func (s *state) queueExpiredHistory(ctx context.Context, now time.Time) (int64, 
 			AND revision NOT IN (SELECT old_revision FROM prepared_replacements)
 			AND revision NOT IN (SELECT old_revision FROM prepared_moves)
 			AND revision NOT IN (SELECT revision FROM storage_trash)
+			AND revision NOT IN (SELECT revision FROM tree_trash_members WHERE is_directory=0)
 		LIMIT 256`, now.Unix()-policy.AgeDays*86400, policy.Count)
 	if err != nil {
 		return 0, err

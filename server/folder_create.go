@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -33,10 +34,12 @@ func migrateFolders(ctx context.Context, tx *sql.Tx) error {
 
 type preparedFolder struct {
 	indexedPath
-	device, inode string
-	actor         int64
-	oldRevision   string
-	recursive     bool
+	device, inode  string
+	actor          int64
+	oldRevision    string
+	recursive      bool
+	restoreEntries []treeEntry
+	restoreSize    int64
 }
 
 func (s *state) createFolder(w http.ResponseWriter, r *http.Request) {
@@ -45,16 +48,22 @@ func (s *state) createFolder(w http.ResponseWriter, r *http.Request) {
 		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
 		return
 	}
-	s.createFolderAt(w, r, resource, relative)
+	s.createFolderAt(w, r, resource, relative, nil)
 }
 
-func (s *state) createFolderAt(w http.ResponseWriter, r *http.Request, resource, relative string) {
+func (s *state) createFolderAt(w http.ResponseWriter, r *http.Request, resource, relative string, archive []treeEntry) {
 	if len(r.Header.Values("If-None-Match")) != 1 || r.Header.Get("If-None-Match") != "*" || len(r.Header.Values("If-Match")) != 0 {
 		sendReply(w, reply{http.StatusPreconditionRequired, nil}, nil)
 		return
 	}
 	ctx, token := r.Context(), bearer(r)
 	op := preparedFolder{indexedPath: indexedPath{resource: resource, relative: relative, revision: "folder-" + rand.Text()}}
+	size, err := restoreTreeSize(relative, archive)
+	if err != nil {
+		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
+		return
+	}
+	op.restoreSize = size
 	status, err := s.prepareFolder(ctx, token, &op, false)
 	if err != nil || status != http.StatusOK {
 		sendReply(w, reply{status, nil}, err)
@@ -67,14 +76,14 @@ func (s *state) createFolderAt(w http.ResponseWriter, r *http.Request, resource,
 		sendReply(w, reply{http.StatusTooManyRequests, nil}, nil)
 		return
 	}
-	if err := s.storage.stageFolder(&op); err != nil {
+	if err := s.storage.stageFolderRestore(ctx, &op, archive); err != nil {
 		sendStorageError(w, err)
 		return
 	}
 	status, err = s.prepareFolder(ctx, token, &op, true)
 	if err != nil || status != http.StatusOK {
 		if err == nil {
-			s.storage.discardFolder(op.revision)
+			s.storage.discardFolderOperation(ctx, op)
 		}
 		sendReply(w, reply{status, nil}, err)
 		return
@@ -158,6 +167,10 @@ func (s *state) prepareFolder(ctx context.Context, token string, op *preparedFol
 	if occupied {
 		return http.StatusConflict, nil
 	}
+	status, err = checkTreeQuota(ctx, tx, user, *op)
+	if err != nil || status != http.StatusOK {
+		return status, err
+	}
 	if !persist {
 		return http.StatusOK, nil
 	}
@@ -169,6 +182,15 @@ func (s *state) prepareFolder(ctx context.Context, token string, op *preparedFol
 		op.resource, op.relative, op.revision, op.device, op.inode, op.actor); err != nil {
 		return 0, err
 	}
+	if len(op.restoreEntries) > 0 {
+		entries, err := json.Marshal(op.restoreEntries)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_tree_restores VALUES(?,?,?,?)", op.revision, op.actor, op.restoreSize, entries); err != nil {
+			return 0, err
+		}
+	}
 	return http.StatusOK, tx.Commit()
 }
 
@@ -178,7 +200,14 @@ func (s *state) publishFolder(ctx context.Context, token string, op preparedFold
 		return 0, err
 	}
 	defer tx.Rollback()
-	_, status, err := deletionAccess(ctx, tx, token, op.resource)
+	user, status, err := deletionAccess(ctx, tx, token, op.resource)
+	if err != nil {
+		return 0, err
+	}
+	if status != http.StatusOK {
+		return s.abortFolder(ctx, tx, op, status)
+	}
+	status, err = checkTreeQuota(ctx, tx, user, op)
 	if err != nil {
 		return 0, err
 	}
@@ -214,6 +243,9 @@ func (s *state) publishFolder(ctx context.Context, token string, op preparedFold
 	if !folderIdentityMatches(published, op) {
 		return 0, errSourceChanged
 	}
+	if err := s.verifyRestoredFolder(ctx, published, op); err != nil {
+		return 0, err
+	}
 	if err := s.syncDelete(parent); err != nil {
 		return 0, err
 	}
@@ -230,13 +262,18 @@ func (s *state) abortFolder(ctx context.Context, tx *sql.Tx, op preparedFolder, 
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	s.storage.discardFolder(op.revision)
+	s.storage.discardFolderOperation(ctx, op)
 	return status, nil
 }
 
 func finishFolder(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
 	if _, err := tx.ExecContext(ctx, "INSERT INTO folder_revisions VALUES(?,?,?)", op.resource, op.relative, op.revision); err != nil {
 		return err
+	}
+	if len(op.restoreEntries) > 0 {
+		if err := finishRestoredTree(ctx, tx, op); err != nil {
+			return err
+		}
 	}
 	if err := touchAncestors(ctx, tx, op.resource, op.relative); err != nil {
 		return err
@@ -250,7 +287,8 @@ func finishFolder(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
 }
 
 func (s *state) recoverFolders(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, "SELECT resource,path,revision,device,inode,actor,old_revision,recursive FROM prepared_folders")
+	rows, err := s.db.QueryContext(ctx, `SELECT p.resource,p.path,p.revision,p.device,p.inode,p.actor,p.old_revision,p.recursive,t.entries
+		FROM prepared_folders p LEFT JOIN prepared_tree_restores t ON t.revision=p.revision`)
 	if err != nil {
 		return err
 	}
@@ -258,8 +296,14 @@ func (s *state) recoverFolders(ctx context.Context) error {
 	var operations []preparedFolder
 	for rows.Next() {
 		var op preparedFolder
-		if err := rows.Scan(&op.resource, &op.relative, &op.revision, &op.device, &op.inode, &op.actor, &op.oldRevision, &op.recursive); err != nil {
+		var manifest []byte
+		if err := rows.Scan(&op.resource, &op.relative, &op.revision, &op.device, &op.inode, &op.actor, &op.oldRevision, &op.recursive, &manifest); err != nil {
 			return err
+		}
+		if len(manifest) > 0 {
+			if err := json.Unmarshal(manifest, &op.restoreEntries); err != nil {
+				return err
+			}
 		}
 		operations = append(operations, op)
 	}
@@ -304,6 +348,9 @@ func (s *state) recoverFolder(ctx context.Context, op preparedFolder) error {
 	}
 	defer published.Close()
 	if !folderIdentityMatches(published, op) {
+		return nil
+	}
+	if err := s.verifyRestoredFolder(ctx, published, op); err != nil {
 		return nil
 	}
 	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))

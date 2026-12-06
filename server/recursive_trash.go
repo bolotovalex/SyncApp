@@ -178,6 +178,12 @@ func (s *state) finishFolderDeletion(ctx context.Context, tx *sql.Tx, op prepare
 	if err := archiveTreeFolder(ctx, tx, op, op.relative, op.oldRevision, now, len(entries) > 0); err != nil {
 		return err
 	}
+	for _, item := range entries {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO tree_trash_members VALUES(?,?,?,?,?,?)",
+			op.oldRevision, item.Path, item.Revision, item.Digest, item.Size, item.Directory); err != nil {
+			return err
+		}
+	}
 	prefix := op.relative + "/"
 	if _, err := tx.ExecContext(ctx, `DELETE FROM folder_revisions WHERE resource=?
 		AND (path=? OR substr(path,1,length(?))=?)`, op.resource, op.relative, prefix, prefix); err != nil {
@@ -198,8 +204,8 @@ func (s *state) finishFolderDeletion(ctx context.Context, tx *sql.Tx, op prepare
 }
 
 func archiveTreeFolder(ctx context.Context, tx *sql.Tx, op preparedFolder, relative, revision string, now int64, recursive bool) error {
-	if _, err := tx.ExecContext(ctx, "INSERT INTO folder_trash(revision,resource,path,deleted_at,recursive) VALUES(?,?,?,?,?)",
-		revision, op.resource, relative, now, recursive); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO folder_trash(revision,resource,path,deleted_at,recursive,archive_root) VALUES(?,?,?,?,?,?)",
+		revision, op.resource, relative, now, recursive, op.oldRevision); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO change_log(resource,path,revision,actor,committed_at,kind,is_directory)

@@ -300,35 +300,39 @@ func (s *state) restoreFolder(w http.ResponseWriter, r *http.Request) {
 		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
 		return
 	}
-	status, err := s.authorizeFolderRestore(r.Context(), bearer(r), resource, input.Path, input.Revision)
+	archive, status, err := s.authorizeFolderRestore(r.Context(), bearer(r), resource, input.Path, input.Revision)
 	if err != nil || status != http.StatusOK {
 		sendReply(w, reply{status, nil}, err)
 		return
 	}
-	s.createFolderAt(w, r, resource, relative)
+	s.createFolderAt(w, r, resource, relative, archive)
 }
 
-func (s *state) authorizeFolderRestore(ctx context.Context, token, resource, relative, revision string) (int, error) {
+func (s *state) authorizeFolderRestore(ctx context.Context, token, resource, relative, revision string) ([]treeEntry, int, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	defer tx.Rollback()
 	_, status, err := deletionAccess(ctx, tx, token, resource)
 	if err != nil || status != http.StatusOK {
-		return status, err
+		return nil, status, err
 	}
 	var recursive bool
-	err = tx.QueryRowContext(ctx, "SELECT recursive FROM folder_trash WHERE resource=? AND path=? AND revision=?",
-		resource, relative, revision).Scan(&recursive)
+	var archiveRoot sql.NullString
+	err = tx.QueryRowContext(ctx, "SELECT recursive,archive_root FROM folder_trash WHERE resource=? AND path=? AND revision=?",
+		resource, relative, revision).Scan(&recursive, &archiveRoot)
 	if errors.Is(err, sql.ErrNoRows) {
-		return http.StatusNotFound, nil
+		return nil, http.StatusNotFound, nil
 	}
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
-	if recursive {
-		return http.StatusConflict, nil
+	if !recursive {
+		return nil, http.StatusOK, nil
 	}
-	return http.StatusOK, nil
+	if !archiveRoot.Valid {
+		return nil, http.StatusConflict, nil
+	}
+	return readTreeArchive(ctx, tx, resource, relative, archiveRoot.String)
 }

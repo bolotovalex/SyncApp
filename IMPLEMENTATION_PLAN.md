@@ -248,3 +248,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Added revision-checked recursive deletion of indexed trees, verified against ordinary and retained bytes. The atomic staging rename is recoverable. File and folder trash records and deletion journal entries commit together. Staging cleanup removes only recorded, verified contents.
 - All fourteen Linux tests passed, including stale subtree rejection, preservation of unindexed external files, interrupted journal commit, verified cleanup and revision reads from trash. Full-tree restore and moves remain pending.
+
+### M2 full-tree restore — 2026-12-06
+
+- Recorded recursive trash manifests and pinned their retained file versions. Restored complete archived subtrees into free paths with bound permissions, quota reservation, and one recoverable filesystem publication.
+- All fourteen Linux tests passed, including full-tree quota denial, injected journal failure after publication, repeatable recovery of file bytes and empty directories, and no-replace destination conflicts. Recursive tree moves and cross-filesystem moves remain pending.
