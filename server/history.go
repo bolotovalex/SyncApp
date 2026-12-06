@@ -83,6 +83,9 @@ func (s *state) maintainHistory(ctx context.Context) {
 		if err := s.cleanHistory(ctx, time.Now()); err != nil && ctx.Err() == nil {
 			log.Print("version history cleanup did not finish")
 		}
+		if err := s.cleanSyncJournal(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			log.Print("sync journal cleanup did not finish")
+		}
 		select {
 		case <-ctx.Done():
 			return

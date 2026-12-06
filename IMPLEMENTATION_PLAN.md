@@ -7,7 +7,7 @@ Inspect the repository and acceptance evidence before changing milestone status.
 | M0 Design and prototypes | — | DONE |
 | M1 Server foundation | M0 | DONE |
 | M2 Durable storage | M1 | DONE |
-| M3 Sync protocol | M2 | NOT STARTED |
+| M3 Sync protocol | M2 | IN PROGRESS |
 | M4 Portable sync engine | M3 | NOT STARTED |
 | M5 Web client | M2, M3 | NOT STARTED |
 | M6 Windows client | M4 | NOT STARTED |
@@ -285,3 +285,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Completed create, replace, delete and restore on resource roots mounted on separate Linux filesystems. Recovery checks the working and staged identities, and retained revisions remain independent under the system root.
 - All sixteen Linux tests passed in a disposable container with a distinct resource filesystem and a 1 MiB retained-storage filesystem. The gate covers stale subtree revisions, cross-resource permission denials, traversal and symlink rejection, external overwrite and deletion, real ENOSPC, journal failure during publication, repeat recovery, and retention of live, trash and prepared bytes.
+
+### M3 synchronization reads — 2026-12-06
+
+- Defined the [sync read contract](docs/m3-sync.md) and [OpenAPI document](docs/m3-openapi.yaml). Added authenticated snapshot pagination, ordered resource-scoped replay, protected cursors, and configurable journal expiry.
+- Linux vet and all seventeen tests passed, including watermark changes during pagination, resource isolation, replay after the snapshot, expired checkpoint recovery, and authorization changes.
+- M3 remains in progress. Mutation idempotency, block transfers, and WebSocket hints remain pending.

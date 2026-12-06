@@ -17,6 +17,10 @@ import (
 )
 
 func (s *state) storageRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/sync/snapshot/{resource}", func(w http.ResponseWriter, r *http.Request) { s.syncRead(w, r, "snapshot") })
+	mux.HandleFunc("GET /api/v1/sync/journal/{resource}", func(w http.ResponseWriter, r *http.Request) { s.syncRead(w, r, "journal") })
+	mux.HandleFunc("GET /api/v1/sync/policy", s.syncPolicy)
+	mux.HandleFunc("PUT /api/v1/sync/policy", s.syncPolicy)
 	mux.HandleFunc("POST /api/v1/storage/{resource}/{path...}", s.indexFile)
 	mux.HandleFunc("PUT /api/v1/storage/{resource}/{path...}", s.createFile)
 	mux.HandleFunc("DELETE /api/v1/storage/{resource}/{path...}", s.deleteFile)

@@ -1,0 +1,132 @@
+openapi: 3.1.0
+info:
+  title: Personal Drive synchronization API
+  version: 1.0.0
+security:
+  - bearer: []
+paths:
+  /api/v1/sync/snapshot/{resource}:
+    parameters:
+      - $ref: '#/components/parameters/resource'
+    get:
+      operationId: readSnapshot
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - name: cursor
+          in: query
+          schema: {type: string}
+      responses:
+        '200':
+          description: Snapshot page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items: {$ref: '#/components/schemas/SnapshotEntry'}
+                  next: {type: string}
+                  journal_cursor: {type: string}
+                oneOf:
+                  - required: [next]
+                  - required: [journal_cursor]
+        '400': {description: Invalid parameter or cursor}
+        '401': {description: Authentication required}
+        '403': {description: Resource access denied}
+        '409': {description: Snapshot watermark or authorization changed}
+        '503': {description: Storage unavailable}
+  /api/v1/sync/journal/{resource}:
+    parameters:
+      - $ref: '#/components/parameters/resource'
+    get:
+      operationId: readJournal
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - name: cursor
+          in: query
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Ordered committed change page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, next, has_more]
+                properties:
+                  entries:
+                    type: array
+                    items: {$ref: '#/components/schemas/Change'}
+                  next: {type: string}
+                  has_more: {type: boolean}
+        '400': {description: Invalid parameter or cursor}
+        '401': {description: Authentication required}
+        '403': {description: Resource access denied}
+        '409': {description: Authorization changed}
+        '410': {description: Checkpoint expired, obtain a fresh snapshot}
+        '503': {description: Storage unavailable}
+  /api/v1/sync/policy:
+    get:
+      operationId: readSyncPolicy
+      responses:
+        '200':
+          description: Retention policy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Policy'}
+        '401': {description: Authentication required}
+        '403': {description: Administrator access required}
+        '503': {description: Storage unavailable}
+    put:
+      operationId: updateSyncPolicy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Policy'}
+      responses:
+        '204': {description: Policy updated}
+        '400': {description: Invalid policy}
+        '401': {description: Authentication required}
+        '403': {description: Administrator access required}
+        '503': {description: Storage unavailable}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  parameters:
+    resource:
+      name: resource
+      in: path
+      required: true
+      schema: {type: string}
+    limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+  schemas:
+    SnapshotEntry:
+      type: object
+      required: [path, revision, directory]
+      properties:
+        path: {type: string}
+        revision: {type: string}
+        directory: {type: boolean}
+        digest: {type: string}
+        size: {type: integer, format: int64, minimum: 0}
+    Change:
+      type: object
+      required: [path, revision, directory, kind]
+      properties:
+        path: {type: string}
+        revision: {type: string}
+        directory: {type: boolean}
+        kind: {type: string, enum: [upsert, delete]}
+    Policy:
+      type: object
+      additionalProperties: false
+      required: [retention_days]
+      properties:
+        retention_days: {type: integer, minimum: 1, maximum: 3650}

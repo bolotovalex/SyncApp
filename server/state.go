@@ -74,7 +74,7 @@ func initializeState(ctx context.Context, db *sql.DB) (string, error) {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO server_identity VALUES (1, ?)", rand.Text()); err != nil {
 			return "", err
 		}
-	case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19:
+	case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20:
 	default:
 		return "", fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
@@ -172,6 +172,11 @@ func initializeState(ctx context.Context, db *sql.DB) (string, error) {
 	}
 	if version < 19 {
 		if err := migrateCrossTreeMoves(ctx, tx); err != nil {
+			return "", err
+		}
+	}
+	if version < 20 {
+		if err := migrateSyncReads(ctx, tx); err != nil {
 			return "", err
 		}
 	}
