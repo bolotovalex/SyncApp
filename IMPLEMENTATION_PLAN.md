@@ -253,3 +253,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Recorded recursive trash manifests and pinned their retained file versions. Restored complete archived subtrees into free paths with bound permissions, quota reservation, and one recoverable filesystem publication.
 - All fourteen Linux tests passed, including full-tree quota denial, injected journal failure after publication, repeatable recovery of file bytes and empty directories, and no-replace destination conflicts. Recursive tree moves and cross-filesystem moves remain pending.
+
+### M2 same-filesystem tree moves — 2026-12-06
+
+- Implemented revision-checked no-replace directory moves with full tree verification, durable source and destination protection, and independent retained copies. Historical revisions and file ownership survive the move.
+- All fourteen Linux tests passed. Tree move regressions cover missing destination permission, stale source revisions, occupied targets, and recovery after an injected journal failure without duplicate publication.

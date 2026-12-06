@@ -22,6 +22,7 @@ func (s *state) storageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/storage/{resource}/{path...}", s.deleteFile)
 	mux.HandleFunc("POST /api/v1/storage-restore/{resource}/{path...}", s.restoreFileVersion)
 	mux.HandleFunc("POST /api/v1/storage-move/{resource}/{path...}", s.moveFile)
+	mux.HandleFunc("POST /api/v1/storage-folder-move/{resource}/{path...}", s.moveFolderTree)
 	mux.HandleFunc("PUT /api/v1/storage-folders/{resource}/{path...}", s.createFolder)
 	mux.HandleFunc("GET /api/v1/storage-folders/{resource}/{path...}", s.readFolderRevision)
 	mux.HandleFunc("GET /api/v1/storage-children/{resource}/{path...}", s.listFolder)

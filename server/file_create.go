@@ -156,6 +156,8 @@ func preparedConflict(ctx context.Context, tx *sql.Tx, resource, relative string
 		UNION ALL SELECT resource,path FROM prepared_moves
 		UNION ALL SELECT destination_resource,destination_path FROM prepared_moves
 		UNION ALL SELECT resource,path FROM prepared_folders
+		UNION ALL SELECT resource,path FROM prepared_tree_moves
+		UNION ALL SELECT destination_resource,destination_path FROM prepared_tree_moves
 	) WHERE resource=?
 		AND (?='.' OR path=? OR substr(path,1,length(?)+1)=?||'/' OR substr(?,1,length(path)+1)=path||'/'))`,
 		resource, relative, relative, relative, relative, relative).Scan(&exists)

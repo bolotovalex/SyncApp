@@ -265,4 +265,50 @@ func TestFolderCreationRecoveryAndAncestorRevision(t *testing.T) {
 	}
 	identityRequest(t, h, "GET", base+"restored/empty", token, "", 200)
 	restoreTree(409)
+
+	archivePath := filepath.Join(data, "shared", "archive")
+	if err := os.MkdirAll(filepath.Join(archivePath, "taken"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	restoredTree := identityJSON[map[string]string](t, identityRequest(t, h, "GET", base+"restored", token, "", 200))["revision"]
+	moveTree := func(revision, target string, want int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/storage-folder-move/team/restored",
+			strings.NewReader(fmt.Sprintf(`{"destination_resource":"archive","destination_path":%q,"destination_absent":true}`, target)))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("If-Match", strconv.Quote(revision))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("tree move to %s: got %d, want %d", target, w.Code, want)
+		}
+	}
+	moveTree(restoredTree, "moved", 403)
+	identityRequest(t, h, "PUT", "/api/v1/grants/archive", token, `{"user_id":1,"permission":2}`, 204)
+	moveTree(treeRevision, "moved", 409)
+	moveTree(restoredTree, "taken", 409)
+	if _, err := s.db.Exec(`CREATE TRIGGER stop_tree_move BEFORE INSERT ON change_log
+		WHEN NEW.resource='archive' BEGIN SELECT RAISE(ABORT,'test tree move failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	moveTree(restoredTree, "moved", 503)
+	identityRequest(t, h, "GET", base+"restored", token, "", 503)
+	identityRequest(t, h, "GET", "/api/v1/storage-folders/archive/moved", token, "", 503)
+	if _, err := s.db.Exec("DROP TRIGGER stop_tree_move"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.recoverTreeMoves(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	identityRequest(t, h, "GET", base+"restored", token, "", 404)
+	identityRequest(t, h, "GET", "/api/v1/storage-folders/archive/moved/empty", token, "", 200)
+	if got := string(identityRequest(t, h, "GET", "/api/v1/storage/archive/moved/nested/file.txt", token, "", 200)); got != "retained subtree bytes" {
+		t.Fatal("moved tree did not preserve file contents")
+	}
+	var moveEvents int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM change_log WHERE resource='archive' AND path='moved'").Scan(&moveEvents); err != nil || moveEvents != 1 {
+		t.Fatalf("moved folder events %d, err %v", moveEvents, err)
+	}
 }

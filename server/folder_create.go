@@ -267,6 +267,14 @@ func (s *state) abortFolder(ctx context.Context, tx *sql.Tx, op preparedFolder, 
 }
 
 func finishFolder(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
+	if err := publishFolderMetadata(ctx, tx, op); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM prepared_folders WHERE revision=?", op.revision)
+	return err
+}
+
+func publishFolderMetadata(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
 	if _, err := tx.ExecContext(ctx, "INSERT INTO folder_revisions VALUES(?,?,?)", op.resource, op.relative, op.revision); err != nil {
 		return err
 	}
@@ -282,8 +290,7 @@ func finishFolder(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
 		VALUES(?,?,?,?,?,1)`, op.resource, op.relative, op.revision, op.actor, time.Now().Unix()); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, "DELETE FROM prepared_folders WHERE revision=?", op.revision)
-	return err
+	return nil
 }
 
 func (s *state) recoverFolders(ctx context.Context) error {
