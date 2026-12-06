@@ -133,8 +133,43 @@ func TestFolderCreationRecoveryAndAncestorRevision(t *testing.T) {
 	}
 	restore(201)
 	restore(409)
+	restored := identityJSON[map[string]string](t, identityRequest(t, h, "GET", base+"parent/child", token, "", 200))["revision"]
+	remove("parent/child", restored, 204)
+	manualURL := "/api/v1/storage-trash/team/" + restored
+	identityRequest(t, h, "DELETE", manualURL, token, "", 403)
+	identityRequest(t, h, "PUT", "/api/v1/grants/team", token, `{"user_id":1,"permission":3}`, 204)
+	identityRequest(t, h, "DELETE", manualURL, token, "", 204)
+	identityRequest(t, h, "DELETE", manualURL, token, "", 404)
 	if err := s.cleanHistory(ctx, time.Now().Add(31*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	restore(404)
+	create("pages", 201)
+	if _, err := s.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<100)
+		INSERT INTO folder_revisions SELECT 'team',printf('pages/paged-%03d',i),printf('test-%03d',i) FROM n`); err != nil {
+		t.Fatal(err)
+	}
+	const listing = "/api/v1/storage-children/team/pages"
+	page := identityJSON[folderPage](t, identityRequest(t, h, "GET", listing, token, "", 200))
+	if len(page.Entries) != 100 || page.Next != "paged-099" || !page.Entries[0].Directory {
+		t.Fatal("folder listing did not paginate immediate children")
+	}
+	next := func(want int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, listing+"?after="+page.Next, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("If-Match", strconv.Quote(page.Revision))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("folder page status %d, want %d", w.Code, want)
+		}
+		return w.Body.Bytes()
+	}
+	secondPage := identityJSON[folderPage](t, next(200))
+	if len(secondPage.Entries) != 1 || secondPage.Entries[0].Name != "paged-100" || secondPage.Next != "" {
+		t.Fatal("wrong last page")
+	}
+	create("pages/new", 201)
+	next(409)
 }

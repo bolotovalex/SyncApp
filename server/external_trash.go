@@ -106,6 +106,9 @@ func (s *state) maintainExternalChanges(ctx context.Context) {
 		if err := s.reconcileExternalChanges(ctx); err != nil && ctx.Err() == nil {
 			log.Print("external change reconciliation did not finish")
 		}
+		if err := s.reconcileMissingFolders(ctx); err != nil && ctx.Err() == nil {
+			log.Print("external folder deletion reconciliation did not finish")
+		}
 		if err := s.discoverExternalFiles(ctx, watcher); err != nil && ctx.Err() == nil {
 			log.Print("external file discovery did not finish")
 		}
@@ -389,5 +392,44 @@ func (s *state) listTrash(w http.ResponseWriter, r *http.Request) {
 			entries = append(entries, entry)
 		}
 		return reply{http.StatusOK, entries}, rows.Err()
+	}, true, false)
+}
+
+func (s *state) removeTrashEntry(w http.ResponseWriter, r *http.Request) {
+	resource, revision := r.PathValue("resource"), r.PathValue("revision")
+	if !validUsername.MatchString(resource) || revision == "" || len(revision) > 128 {
+		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
+		return
+	}
+	s.transaction(w, r, func(ctx context.Context, tx *sql.Tx, user account, _ *http.Request) (reply, error) {
+		status, err := storageAccess(ctx, tx, user, resource, 3)
+		if err != nil || status != http.StatusOK {
+			return reply{status, nil}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO trash_stage_cleanup
+			SELECT t.staged,r.digest,r.size FROM storage_trash t JOIN file_revisions r ON r.revision=t.revision
+			WHERE t.resource=? AND t.revision=? AND t.staged<>''`, resource, revision); err != nil {
+			return reply{}, err
+		}
+		files, err := tx.ExecContext(ctx, "DELETE FROM storage_trash WHERE resource=? AND revision=?", resource, revision)
+		if err != nil {
+			return reply{}, err
+		}
+		folders, err := tx.ExecContext(ctx, "DELETE FROM folder_trash WHERE resource=? AND revision=?", resource, revision)
+		if err != nil {
+			return reply{}, err
+		}
+		fileCount, err := files.RowsAffected()
+		if err != nil {
+			return reply{}, err
+		}
+		folderCount, err := folders.RowsAffected()
+		if err != nil {
+			return reply{}, err
+		}
+		if fileCount+folderCount == 0 {
+			return reply{http.StatusNotFound, nil}, nil
+		}
+		return reply{http.StatusNoContent, nil}, audit(ctx, tx, user.ID, "trash.entry_removed", nil)
 	}, true, false)
 }

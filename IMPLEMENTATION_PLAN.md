@@ -230,3 +230,10 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Added revision-checked removal of empty folders and restoration to an absent path. Interrupted deletes recover from the staged inode, use the same trash retention policy, and leave ambiguous staged content untouched.
 - `docker compose -f deployment/compose.yaml build` passed formatting, vet, and all thirteen Linux tests. Folder coverage includes stale ancestor revisions, nonempty-folder rejection, replay after injected journal failure, restore conflicts, and expiry.
+
+### M2 folder reconciliation and listing — 2026-12-06
+
+- Extended reconciliation to empty external folders and retirement of confirmed missing folders after their descendants are reconciled. Added revision-checked pagination for immediate children and manage-scoped manual trash entry removal.
+- `docker compose -f deployment/compose.yaml build` passed formatting, vet, and thirteen tests. The final cross-compiled test binary also passed all thirteen tests when executed in a Linux container, including external folder discovery and retirement, stale listing rejection, and manual trash permissions.
+- A fresh Compose install and restart with temporary volumes passed verified HTTPS with the folder trash migration and discovery worker enabled.
+- M2 remains in progress. Recursive folder mutations, cross-filesystem moves, and personal storage coverage remain pending.

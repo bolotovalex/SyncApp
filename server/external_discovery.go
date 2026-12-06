@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"path"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -58,6 +61,9 @@ func (s *state) discoverDirectory(ctx context.Context, resource, relative string
 	defer dir.Close()
 	watcher.watch(dir)
 	var scanErr error
+	if relative != "." {
+		scanErr = s.indexDiscoveredDirectory(ctx, indexedPath{resource: resource, relative: relative}, dir)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -88,6 +94,57 @@ func (s *state) discoverDirectory(ctx context.Context, resource, relative string
 			return err
 		}
 	}
+}
+
+func (s *state) indexDiscoveredDirectory(ctx context.Context, target indexedPath, observed *os.File) error {
+	select {
+	case s.storage.indexing <- struct{}{}:
+		defer func() { <-s.storage.indexing }()
+	default:
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	occupied, err := occupiedIndex(ctx, tx, target)
+	if err != nil || occupied {
+		return err
+	}
+	pending, err := preparedConflict(ctx, tx, target.resource, target.relative)
+	if err != nil || pending {
+		return err
+	}
+	original, err := observed.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := openDataDirectory(s.storage.data, target.target())
+	if err != nil {
+		return nil
+	}
+	defer current.Close()
+	info, err := current.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(original, info) {
+		return nil
+	}
+	target.revision = rand.Text()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO folder_revisions VALUES(?,?,?)",
+		target.resource, target.relative, target.revision); err != nil {
+		return err
+	}
+	if err := touchAncestors(ctx, tx, target.resource, target.relative); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO change_log(resource,path,revision,actor,committed_at,is_directory)
+		VALUES(?,?,?,NULL,?,1)`, target.resource, target.relative, target.revision, time.Now().Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *state) indexDiscoveredBatch(ctx context.Context, resource string, paths []string) error {

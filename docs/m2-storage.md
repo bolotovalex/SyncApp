@@ -58,13 +58,17 @@ An atomic no-replace rename preserves the ordinary file's identity and ownership
 
 The periodic reconciliation pass checks indexed paths under the anchored data root and discovers new regular files in shared resources. When file identity or metadata changes, verify the resulting bytes and publish an external revision only if its content differs. File identity and metadata skip unnecessary reads, while BLAKE3 determines content changes. A second check in the publication transaction is required before retiring a missing indexed path. Inaccessible paths, missing resource roots, symbolic links, paths with pending writes, and other ambiguous observations remain indexed. The server verifies the retained copy and records external changes with an unknown actor. The ordinary data tree is untouched.
 
-Linux inotify watches on confined directories wake reconciliation after relevant changes. Events are coalesced, and the periodic pass remains active when watches or events are unavailable. Discovery indexes files and their ancestors. Empty external directories are not indexed by discovery.
+Linux inotify watches on confined directories wake reconciliation after relevant changes. Events are coalesced, and the periodic pass remains active when watches or events are unavailable. Discovery also indexes empty external folders. Confirmed missing folders are retired from descendants to ancestors after their files have been reconciled. A missing resource root remains ambiguous.
 
 `GET /api/v1/storage-trash/{resource}` lists up to 100 newest trash entries visible under the caller's current read grant. The existing restore endpoint accepts the original path and revision from a trash entry. Trash retains copies for 30 days by default, independently of history limits. Administrators can read or set `max_age_days` using `/api/v1/storage-policy/trash`. A null value disables automatic expiration.
+
+`DELETE /api/v1/storage-trash/{resource}/{revision}` removes an individual file or folder trash entry. It requires a manage grant. A file revision may remain available through independent version history. Private staged bytes are queued for verified cleanup.
 
 ## Create and read a folder revision
 
 `PUT /api/v1/storage-folders/{resource}/{path...}` creates an empty folder beneath an existing parent. It requires a write grant and `If-None-Match: *`. The client receives the new revision. `GET` at the same path requires a read grant and returns the current indexed folder revision.
+
+`GET /api/v1/storage-children/{resource}/{path...}` lists indexed immediate children in name order. Use a trailing slash after the resource for its root. If the response includes `next`, pass it as `after` with the returned folder revision quoted in `If-Match`. A changed folder returns 409 and the listing must restart.
 
 The server synchronizes an empty private staging directory and records its inode before a no-replace rename. After syncing the destination and staging parents, it records the folder, updates ancestor revisions, and appends a directory event in one transaction. Startup recovery finishes only a publication with the expected destination inode. It can discard an unconsumed empty private directory. Ambiguous filesystem observations block affected mutations.
 

@@ -90,10 +90,7 @@ func (s *state) prepareFolderDelete(ctx context.Context, token, match string, op
 	if match != strconv.Quote(op.oldRevision) {
 		return http.StatusConflict, nil
 	}
-	var descendants bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM indexed_files WHERE resource=? AND substr(path,1,length(?)+1)=?||'/')
-		OR EXISTS(SELECT 1 FROM folder_revisions WHERE resource=? AND substr(path,1,length(?)+1)=?||'/')`,
-		op.resource, op.relative, op.relative, op.resource, op.relative, op.relative).Scan(&descendants)
+	descendants, err := hasIndexedDescendants(ctx, tx, op.indexedPath)
 	if err != nil {
 		return 0, err
 	}
@@ -118,6 +115,14 @@ func (s *state) prepareFolderDelete(ctx context.Context, token, match string, op
 		return 0, err
 	}
 	return http.StatusOK, tx.Commit()
+}
+
+func hasIndexedDescendants(ctx context.Context, tx *sql.Tx, item indexedPath) (bool, error) {
+	var descendants bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM indexed_files WHERE resource=? AND substr(path,1,length(?)+1)=?||'/')
+		OR EXISTS(SELECT 1 FROM folder_revisions WHERE resource=? AND substr(path,1,length(?)+1)=?||'/')`,
+		item.resource, item.relative, item.relative, item.resource, item.relative, item.relative).Scan(&descendants)
+	return descendants, err
 }
 
 func (s *state) publishFolderDelete(ctx context.Context, token string, op preparedFolder) (int, error) {
@@ -180,22 +185,29 @@ func (s *state) matchesDeletedFolder(op preparedFolder) bool {
 }
 
 func finishFolderDelete(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
+	if err := retireFolderIndex(ctx, tx, op.indexedPath, op.oldRevision, op.actor); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM prepared_folders WHERE revision=?", op.revision)
+	return err
+}
+
+func retireFolderIndex(ctx context.Context, tx *sql.Tx, item indexedPath, revision string, actor any) error {
 	now := time.Now().Unix()
 	for _, operation := range []struct {
 		query string
 		args  []any
 	}{
-		{"INSERT INTO folder_trash VALUES(?,?,?,?)", []any{op.oldRevision, op.resource, op.relative, now}},
-		{"DELETE FROM folder_revisions WHERE resource=? AND path=? AND revision=?", []any{op.resource, op.relative, op.oldRevision}},
+		{"INSERT INTO folder_trash VALUES(?,?,?,?)", []any{revision, item.resource, item.relative, now}},
+		{"DELETE FROM folder_revisions WHERE resource=? AND path=? AND revision=?", []any{item.resource, item.relative, revision}},
 		{`INSERT INTO change_log(resource,path,revision,actor,committed_at,kind,is_directory)
-		 VALUES(?,?,?,?,?,'delete',1)`, []any{op.resource, op.relative, op.oldRevision, op.actor, now}},
-		{"DELETE FROM prepared_folders WHERE revision=?", []any{op.revision}},
+		 VALUES(?,?,?,?,?,'delete',1)`, []any{item.resource, item.relative, revision, actor, now}},
 	} {
 		if _, err := tx.ExecContext(ctx, operation.query, operation.args...); err != nil {
 			return err
 		}
 	}
-	return touchAncestors(ctx, tx, op.resource, op.relative)
+	return touchAncestors(ctx, tx, item.resource, item.relative)
 }
 
 func (s *state) recoverFolderDelete(ctx context.Context, op preparedFolder) error {

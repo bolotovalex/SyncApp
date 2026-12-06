@@ -25,6 +25,9 @@ func TestExternalDiscoveryAndInotify(t *testing.T) {
 	if err := os.MkdirAll(folder, 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(filepath.Join(folder, "empty"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	fixture := filepath.Join(folder, "initial.txt")
 	if err := os.WriteFile(fixture, []byte("first external file"), 0600); err != nil {
 		t.Fatal(err)
@@ -65,8 +68,25 @@ func TestExternalDiscoveryAndInotify(t *testing.T) {
 		watcher.finishSweep()
 	}
 	var count int
-	if err := s.db.QueryRow("SELECT COUNT(*) FROM change_log WHERE actor IS NULL AND kind='upsert'").Scan(&count); err != nil || count != 2 {
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM change_log WHERE actor IS NULL AND kind='upsert' AND is_directory=0").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("external index events %d, err %v", count, err)
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM change_log WHERE actor IS NULL AND is_directory=1").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("external directory events %d, err %v", count, err)
+	}
+	if err := os.Remove(filepath.Join(folder, "empty")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.reconcileMissingFolders(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM folder_trash WHERE resource='team' AND path='nested/empty'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("external folder trash entries %d, err %v", count, err)
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM change_log WHERE actor IS NULL AND is_directory=1 AND kind='delete'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("external folder delete events %d, err %v", count, err)
 	}
 	item, err := currentRevision(ctx, s.db, "team", "nested/new.txt")
 	if err != nil {
