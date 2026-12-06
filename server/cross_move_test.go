@@ -109,4 +109,33 @@ func TestCrossFilesystemMoveRecovery(t *testing.T) {
 	if err := s.db.QueryRow("SELECT COUNT(*) FROM change_log").Scan(&count); err != nil || count != 3 {
 		t.Fatalf("journal entries %d: %v", count, err)
 	}
+
+	if err := os.WriteFile(sourceFile, []byte("unindexed destination"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var current string
+	if err := s.db.QueryRow("SELECT revision FROM indexed_files WHERE resource='archive' AND path='document.txt'").Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	move = httptest.NewRequest(http.MethodPost, "/api/v1/storage-move/archive/document.txt",
+		strings.NewReader(`{"destination_resource":"source","destination_path":"document.txt","destination_absent":true}`))
+	move.Header.Set("Authorization", "Bearer "+token)
+	move.Header.Set("If-Match", strconv.Quote(current))
+	response = httptest.NewRecorder()
+	h.ServeHTTP(response, move)
+	if response.Code != 409 {
+		t.Fatalf("occupied move destination status %d", response.Code)
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM cross_move_cleanup").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("aborted move cleanup records %d: %v", count, err)
+	}
+	if err := s.cleanCrossMoveStaging(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(sourceFile); err != nil || string(got) != "unindexed destination" {
+		t.Fatal("aborted move altered the destination")
+	}
+	if got := string(identityRequest(t, h, "GET", targetURL, token, "", 200)); got != content {
+		t.Fatal("aborted move altered the source")
+	}
 }

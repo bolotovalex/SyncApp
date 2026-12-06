@@ -207,10 +207,10 @@ func (s *state) abortCrossMove(ctx context.Context, tx *sql.Tx, move crossMove, 
 	if !crossStageMatches(ctx, destStage, move.item, move.destDevice, move.destInode) {
 		return 0, errSourceChanged
 	}
-	if err := unix.Unlinkat(int(destStage.Fd()), move.item.Revision, 0); err != nil {
-		return 0, err
-	}
-	if err := destStage.Sync(); err != nil {
+	// Commit cleanup with the abort so recovery can retry it independently.
+	if _, err := tx.ExecContext(ctx, "INSERT INTO cross_move_cleanup VALUES(?,?,?,?,?,?,?,?)", move.item.Revision,
+		move.destination.resource, move.item.Digest, move.item.Size, move.destStageDevice, move.destStageInode,
+		move.destDevice, move.destInode); err != nil {
 		return 0, err
 	}
 	return s.abortMove(ctx, tx, move.preparedMove, status)
