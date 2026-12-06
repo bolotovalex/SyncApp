@@ -269,3 +269,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Added recoverable regular-file moves between resource roots on separate Linux filesystems. The destination copy is verified and synced before the original is retired. Recovery verifies file and staging identities before committing both journal events or deleting staged data.
 - The Docker build passed formatting, vet, fourteen regular tests and compilation. A separate disposable Linux container with a tmpfs destination passed the cross-filesystem test, including an injected journal failure and repeat recovery.
 - M2 remains in progress. Cross-filesystem tree moves and general write support on mounted resource roots remain pending.
+
+### M2 folder moves across filesystems — 2026-12-06
+
+- Added recoverable cross-filesystem moves of complete indexed folder trees. The destination tree is verified and synced before the original is retired. A prepared record protects ambiguous paths and cleanup verifies the recorded tree identity.
+- Linux vet and all fifteen tests passed, including a tmpfs destination, preserved empty directories, an injected journal failure, an externally edited source in the partial-move window, and repeat recovery.
+- M2 remains in progress. General write support on mounted resource roots remains pending.

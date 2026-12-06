@@ -153,7 +153,7 @@ func (s *state) prepareTreeMove(ctx context.Context, token, match string, op *pr
 		return nil, status, err
 	}
 	if !persist {
-		dir, err := openDataDirectory(s.storage.data, op.source.target())
+		dir, err := s.storage.openWorkingDirectory(op.source.target())
 		if err != nil {
 			return nil, http.StatusConflict, nil
 		}
@@ -256,7 +256,10 @@ func (s *state) publishTreeMove(ctx context.Context, token string, op preparedTr
 		return s.abortTreeMove(ctx, tx, op, http.StatusConflict)
 	}
 	if errors.Is(err, unix.EXDEV) {
-		return s.abortTreeMove(ctx, tx, op, http.StatusBadRequest)
+		if err := tx.Rollback(); err != nil {
+			return 0, err
+		}
+		return s.startCrossTreeMove(ctx, token, op)
 	}
 	if err != nil {
 		return 0, err
@@ -275,7 +278,7 @@ func (s *state) publishTreeMove(ctx context.Context, token string, op preparedTr
 }
 
 func (s *state) verifyTreeMoveLocation(ctx context.Context, tx *sql.Tx, op preparedTreeMove, location preparedFolder) ([]treeEntry, error) {
-	dir, err := openDataDirectory(s.storage.data, location.target())
+	dir, err := s.storage.openWorkingDirectory(location.target())
 	if err != nil {
 		return nil, err
 	}
@@ -419,6 +422,15 @@ func (s *state) recoverTreeMoves(ctx context.Context) error {
 }
 
 func (s *state) recoverTreeMove(ctx context.Context, op preparedTreeMove) error {
+	err := s.db.QueryRowContext(ctx, "SELECT device,inode FROM cross_tree_moves WHERE revision=?",
+		op.destination.revision).Scan(&op.destination.device, &op.destination.inode)
+	if err == nil {
+		_, err := s.resumeCrossTreeMove(ctx, "", op, true)
+		return err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

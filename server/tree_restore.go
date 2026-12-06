@@ -204,9 +204,6 @@ func (s *fileStorage) discardFolderOperation(ctx context.Context, op preparedFol
 }
 
 func (s *state) verifyRestoredFolder(ctx context.Context, root *os.File, op preparedFolder) error {
-	if len(op.restoreEntries) == 0 {
-		return nil
-	}
 	expected := make(map[string]treeEntry, len(op.restoreEntries))
 	for _, item := range op.restoreEntries {
 		expected[item.Path] = item

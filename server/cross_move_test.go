@@ -138,4 +138,85 @@ func TestCrossFilesystemMoveRecovery(t *testing.T) {
 	if got := string(identityRequest(t, h, "GET", targetURL, token, "", 200)); got != content {
 		t.Fatal("aborted move altered the source")
 	}
+
+	for _, name := range []string{"tree", "tree/empty"} {
+		request := httptest.NewRequest(http.MethodPut, "/api/v1/storage-folders/source/"+name, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("If-None-Match", "*")
+		result := httptest.NewRecorder()
+		h.ServeHTTP(result, request)
+		if result.Code != 201 {
+			t.Fatalf("create folder %s: %d", name, result.Code)
+		}
+	}
+	request := httptest.NewRequest(http.MethodPut, "/api/v1/storage/source/tree/item.txt", strings.NewReader(content))
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("If-None-Match", "*")
+	result := httptest.NewRecorder()
+	h.ServeHTTP(result, request)
+	if result.Code != 201 {
+		t.Fatalf("create tree file: %d", result.Code)
+	}
+	tree := identityJSON[map[string]string](t, identityRequest(t, h, "GET", "/api/v1/storage-folders/source/tree", token, "", 200))
+	if _, err := s.db.Exec(`CREATE TRIGGER stop_cross_tree BEFORE INSERT ON change_log
+		WHEN NEW.resource='archive' BEGIN SELECT RAISE(ABORT,'test cross tree failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/v1/storage-folder-move/source/tree",
+		strings.NewReader(`{"destination_resource":"archive","destination_path":"tree","destination_absent":true}`))
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("If-Match", strconv.Quote(tree["revision"]))
+	result = httptest.NewRecorder()
+	h.ServeHTTP(result, request)
+	if result.Code != 503 {
+		t.Fatalf("interrupted tree move: %d", result.Code)
+	}
+	if _, err := os.Stat(filepath.Join(sourceDir, "tree")); !os.IsNotExist(err) {
+		t.Fatal("source tree was not retired")
+	}
+	if bytes, err := os.ReadFile(filepath.Join(destinationDir, "tree", "item.txt")); err != nil || string(bytes) != content {
+		t.Fatalf("destination tree was not published: %v", err)
+	}
+	if _, err := s.db.Exec("DROP TRIGGER stop_cross_tree"); err != nil {
+		t.Fatal(err)
+	}
+	var moveID string
+	if err := s.db.QueryRow("SELECT revision FROM cross_tree_moves").Scan(&moveID); err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the interrupted state in which only the destination rename persisted.
+	staged := filepath.Join(sourceDir, mountStageDirectory, moveID)
+	original := filepath.Join(sourceDir, "tree")
+	if err := os.Rename(staged, original); err != nil {
+		t.Fatal(err)
+	}
+	originalFile := filepath.Join(original, "item.txt")
+	if err := os.WriteFile(originalFile, []byte("external edit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.recoverTreeMoves(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(originalFile); err != nil || string(got) != "external edit" {
+		t.Fatal("recovery altered an externally edited source")
+	}
+	identityRequest(t, h, "GET", "/api/v1/storage/archive/tree/item.txt", token, "", 503)
+	if err := os.WriteFile(originalFile, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.recoverTreeMoves(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	identityRequest(t, h, "GET", "/api/v1/storage-folders/archive/tree/empty", token, "", 200)
+	if got := string(identityRequest(t, h, "GET", "/api/v1/storage/archive/tree/item.txt", token, "", 200)); got != content {
+		t.Fatal("recovered tree file differed")
+	}
+	if err := s.cleanCrossTreeStaging(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM cross_tree_cleanup").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("cross-tree cleanup records %d: %v", count, err)
+	}
 }

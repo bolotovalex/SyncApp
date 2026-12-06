@@ -107,6 +107,9 @@ func (s *state) cleanHistory(ctx context.Context, now time.Time) error {
 			if err := s.cleanStagedTrees(ctx); err != nil {
 				return err
 			}
+			if err := s.cleanCrossTreeStaging(ctx); err != nil {
+				return err
+			}
 			return s.cleanCrossMoveStaging(ctx)
 		}
 	}
