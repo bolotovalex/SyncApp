@@ -1,0 +1,210 @@
+using Microsoft.Data.Sqlite;
+
+namespace PersonalDrive.Sync;
+
+public sealed class SqliteSyncState
+{
+    private readonly string connectionString;
+
+    public SqliteSyncState(string databasePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(databasePath),
+            ForeignKeys = true,
+            DefaultTimeout = 5,
+            Pooling = false,
+        }.ToString();
+
+        using var connection = Open();
+        using var wal = Command(connection, null, "PRAGMA journal_mode=WAL");
+        if (!string.Equals(wal.ExecuteScalar() as string, "wal", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The state database requires SQLite WAL.");
+
+        using var transaction = connection.BeginTransaction();
+        using var version = Command(connection, transaction, "PRAGMA user_version");
+        switch ((long)version.ExecuteScalar()!)
+        {
+            case 0:
+                using (var schema = Command(connection, transaction, """
+                    CREATE TABLE jobs (
+                        id TEXT PRIMARY KEY, server_id TEXT NOT NULL, resource TEXT NOT NULL,
+                        remote_root TEXT NOT NULL, local_root TEXT NOT NULL,
+                        generation INTEGER NOT NULL DEFAULT 0, journal_cursor TEXT
+                    );
+                    CREATE TABLE baselines (
+                        job_id TEXT NOT NULL REFERENCES jobs(id), path TEXT NOT NULL,
+                        local_fingerprint TEXT, remote_revision TEXT, PRIMARY KEY(job_id, path)
+                    );
+                    CREATE TABLE operation_queue (
+                        position INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL REFERENCES jobs(id),
+                        operation_id TEXT NOT NULL, kind INTEGER NOT NULL, path TEXT NOT NULL,
+                        remote_revision TEXT, local_fingerprint TEXT, UNIQUE(job_id, operation_id)
+                    );
+                    CREATE INDEX operation_queue_job_position ON operation_queue(job_id, position);
+                    PRAGMA user_version=1;
+                    """))
+                    schema.ExecuteNonQuery();
+                break;
+            case 1:
+                break;
+            default:
+                throw new InvalidOperationException("Unsupported synchronization database version.");
+        }
+        transaction.Commit();
+    }
+
+    public void RegisterJob(JobIdentity job)
+    {
+        ArgumentOutOfRangeException.ThrowIfEqual(job.Id, Guid.Empty);
+        ArgumentException.ThrowIfNullOrWhiteSpace(job.ServerId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(job.Resource);
+        ArgumentException.ThrowIfNullOrWhiteSpace(job.LocalRoot);
+        using var connection = Open();
+        using var command = Command(connection, null, """
+            INSERT INTO jobs(id, server_id, resource, remote_root, local_root)
+                VALUES ($job, $server, $resource, $remote, $local)
+            ON CONFLICT(id) DO UPDATE SET id=excluded.id
+                WHERE server_id=excluded.server_id AND resource=excluded.resource
+                    AND remote_root=excluded.remote_root AND local_root=excluded.local_root
+            """, ("$job", Key(job.Id)), ("$server", job.ServerId), ("$resource", job.Resource),
+            ("$remote", job.RemoteRoot), ("$local", job.LocalRoot));
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("The existing job belongs to a different folder pair.");
+    }
+
+    public JobCheckpoint ReadCheckpoint(Guid jobId)
+    {
+        using var connection = Open();
+        using var command = Command(connection, null,
+            "SELECT generation, journal_cursor FROM jobs WHERE id=$job", ("$job", Key(jobId)));
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+            throw new InvalidOperationException("The synchronization job has not been registered.");
+        return new(reader.GetInt64(0), OptionalString(reader, 1));
+    }
+
+    public IReadOnlyList<QueuedOperation> ReadQueue(Guid jobId, int limit = 100)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        using var connection = Open();
+        using var command = Command(connection, null, """
+            SELECT operation_id, kind, path, remote_revision, local_fingerprint
+                FROM operation_queue WHERE job_id=$job ORDER BY position LIMIT $limit
+            """, ("$job", Key(jobId)), ("$limit", limit));
+        using var reader = command.ExecuteReader();
+        var result = new List<QueuedOperation>();
+        while (reader.Read())
+            result.Add(new(Guid.ParseExact(reader.GetString(0), "N"), (SyncOperationKind)reader.GetInt32(1),
+                reader.GetString(2), OptionalString(reader, 3), OptionalString(reader, 4)));
+        return result;
+    }
+
+    public IReadOnlyList<FileBaseline> ReadBaselines(Guid jobId)
+    {
+        using var connection = Open();
+        using var command = Command(connection, null, """
+            SELECT path, local_fingerprint, remote_revision FROM baselines WHERE job_id=$job ORDER BY path
+            """, ("$job", Key(jobId)));
+        using var reader = command.ExecuteReader();
+        var result = new List<FileBaseline>();
+        while (reader.Read())
+            result.Add(new(reader.GetString(0), OptionalString(reader, 1), OptionalString(reader, 2)));
+        return result;
+    }
+
+    public bool TryQueueBatch(Guid jobId, JobCheckpoint expected, string? cursor,
+        IReadOnlyList<QueuedOperation> operations)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using var advance = Command(connection, transaction, """
+            UPDATE jobs SET journal_cursor=$cursor, generation=generation+1
+                WHERE id=$job AND generation=$generation AND journal_cursor IS $previous
+            """, ("$job", Key(jobId)), ("$generation", expected.Generation), ("$previous", expected.JournalCursor),
+            ("$cursor", cursor));
+        if (advance.ExecuteNonQuery() != 1)
+            return false;
+
+        foreach (var operation in operations)
+        {
+            ArgumentOutOfRangeException.ThrowIfEqual(operation.Id, Guid.Empty);
+            if (!Enum.IsDefined(operation.Kind))
+                throw new ArgumentOutOfRangeException(nameof(operations), "Unknown synchronization operation.");
+            ArgumentException.ThrowIfNullOrWhiteSpace(operation.Path);
+            using var insert = Command(connection, transaction, """
+                INSERT INTO operation_queue(job_id, operation_id, kind, path, remote_revision, local_fingerprint)
+                    VALUES ($job, $operation, $kind, $path, $revision, $fingerprint)
+                ON CONFLICT(job_id, operation_id) DO UPDATE SET operation_id=excluded.operation_id
+                    WHERE kind=excluded.kind AND path=excluded.path AND remote_revision IS excluded.remote_revision
+                        AND local_fingerprint IS excluded.local_fingerprint
+                """, ("$job", Key(jobId)), ("$operation", Key(operation.Id)), ("$kind", (int)operation.Kind),
+                ("$path", operation.Path), ("$revision", operation.RemoteRevision), ("$fingerprint", operation.LocalFingerprint));
+            if (insert.ExecuteNonQuery() != 1)
+                throw new InvalidOperationException("The operation identifier is already in use for different work.");
+        }
+        transaction.Commit();
+        return true;
+    }
+
+    public bool TryComplete(Guid jobId, Guid operationId, FileBaseline baseline)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using var remove = Command(connection, transaction, """
+            DELETE FROM operation_queue AS queued
+                WHERE job_id=$job AND operation_id=$operation AND path=$path
+                    AND NOT EXISTS (SELECT 1 FROM operation_queue AS previous
+                        WHERE previous.job_id=queued.job_id AND previous.path=queued.path
+                            AND previous.position<queued.position)
+            """, ("$job", Key(jobId)), ("$operation", Key(operationId)), ("$path", baseline.Path));
+        if (remove.ExecuteNonQuery() != 1)
+            return false;
+
+        using var update = Command(connection, transaction, """
+            INSERT INTO baselines(job_id, path, local_fingerprint, remote_revision)
+                VALUES ($job, $path, $fingerprint, $revision)
+            ON CONFLICT(job_id, path) DO UPDATE SET
+                local_fingerprint=excluded.local_fingerprint, remote_revision=excluded.remote_revision;
+            UPDATE jobs SET generation=generation+1 WHERE id=$job;
+            """, ("$job", Key(jobId)), ("$path", baseline.Path), ("$fingerprint", baseline.LocalFingerprint),
+            ("$revision", baseline.RemoteRevision));
+        update.ExecuteNonQuery();
+        transaction.Commit();
+        return true;
+    }
+
+    private SqliteConnection Open()
+    {
+        var connection = new SqliteConnection(connectionString);
+        try
+        {
+            connection.Open();
+            using var command = Command(connection, null, "PRAGMA synchronous=FULL");
+            command.ExecuteNonQuery();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
+    private static string Key(Guid value) => value.ToString("N");
+
+    private static string? OptionalString(SqliteDataReader reader, int index) =>
+        reader.IsDBNull(index) ? null : reader.GetString(index);
+
+    private static SqliteCommand Command(SqliteConnection connection, SqliteTransaction? transaction,
+        string sql, params (string Name, object? Value)[] parameters)
+    {
+        var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        return command;
+    }
+}

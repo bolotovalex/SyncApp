@@ -8,7 +8,7 @@ Inspect the repository and acceptance evidence before changing milestone status.
 | M1 Server foundation | M0 | DONE |
 | M2 Durable storage | M1 | DONE |
 | M3 Sync protocol | M2 | DONE |
-| M4 Portable sync engine | M3 | NOT STARTED |
+| M4 Portable sync engine | M3 | IN PROGRESS |
 | M5 Web client | M2, M3 | NOT STARTED |
 | M6 Windows client | M4 | NOT STARTED |
 | M7 Stage 1 release | M5, M6 | NOT STARTED |
@@ -302,3 +302,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Implemented durable device-scoped block uploads, missing-block resumption, cancellation, per-block and assembled BLAKE3 verification, and revision-bound block downloads. Upload commit and supported metadata mutations store successful idempotency outcomes in the same SQLite transaction as the journal. Both outcome types use the sync retention policy.
 - All twenty Linux tests passed, including block upload restart, immutable download resumption after replacement, corrupt block and whole-file rejection, stale revisions, duplicate commits after journal failure, expired outcomes, permission changes, and WebSocket reconnect. The OpenAPI YAML and its local references were checked.
+
+### M4 synchronization state and journal client — 2026-12-06
+
+- Started the WinUI-independent .NET 10 library and MSTest suite. Added SQLite WAL storage for folder-pair identity, journal checkpoints, queued operations and synchronized baselines. Cursor changes and queued work commit together. Operation completion updates its baseline in the same transaction, and stale planners cannot overwrite a newer checkpoint.
+- Added the M3 HTTPS snapshot and journal client with explicit snapshot recovery for stale or expired cursors. The test suite checks reopen and restart persistence, rollback, queue ordering, job isolation, wire parsing, and cursor or permission errors.
+- M4 remains in progress. Transfer execution, local filesystem scanning and reconciliation, job scheduling, root validation, and conflict resolution remain pending.

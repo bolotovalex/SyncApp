@@ -3,6 +3,8 @@
 /build/
 /prototypes/windows-winui/bin/
 /prototypes/windows-winui/obj/
+/clients/sync/**/bin/
+/clients/sync/**/obj/
 /.local/
 *.exe
 *.msi

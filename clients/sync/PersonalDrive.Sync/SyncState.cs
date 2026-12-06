@@ -1,0 +1,27 @@
+namespace PersonalDrive.Sync;
+
+public sealed record JobIdentity(Guid Id, string ServerId, string Resource, string RemoteRoot, string LocalRoot);
+
+public sealed record JobCheckpoint(long Generation, string? JournalCursor);
+
+public enum SyncOperationKind
+{
+    Upload,
+    Download,
+    DeleteRemote,
+    DeleteLocal,
+    CreateRemoteDirectory,
+    CreateLocalDirectory,
+}
+
+public sealed record QueuedOperation(
+    Guid Id,
+    SyncOperationKind Kind,
+    string Path,
+    string? RemoteRevision,
+    string? LocalFingerprint)
+{
+    public string IdempotencyKey => Id.ToString("N");
+}
+
+public sealed record FileBaseline(string Path, string? LocalFingerprint, string? RemoteRevision);
