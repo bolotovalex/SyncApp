@@ -1,0 +1,15 @@
+services:
+  server:
+    build: ../server
+    command: ["/config/server.yaml"]
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./server.yaml:/config/server.yaml:ro
+      - system:/system
+      - data:/data
+    read_only: true
+
+volumes:
+  system:
+  data:

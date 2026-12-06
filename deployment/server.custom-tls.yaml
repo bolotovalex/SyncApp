@@ -1,0 +1,9 @@
+server:
+  host: 0.0.0.0
+  port: 8443
+storage:
+  system: /system
+tls:
+  mode: custom
+  cert_file: /tls/cert.pem
+  key_file: /tls/key.pem

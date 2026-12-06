@@ -1,0 +1,25 @@
+name: M0 feasibility probes
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag personal-drive-m0 prototypes/container
+      - run: test "$(docker run --rm personal-drive-m0)" = "Personal Drive M0 container probe: linux/amd64"
+  windows-winui:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: prototypes/windows-winui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build WinUIProbe.csproj

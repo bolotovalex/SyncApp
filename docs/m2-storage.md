@@ -1,0 +1,54 @@
+# M2 storage contract
+
+## Initial shared-file indexing
+
+The operator creates a shared folder under `/data/shared/<resource>`. The resource identifier is the one used by the M1 grant API. Indexing reads an existing regular file without changing it. It rejects symlinks, hard-linked files, nested mount crossings, and ambiguous relative paths. The data root and system root are operator-controlled directories. The Linux kernel must support `openat2` and procfs file descriptors.
+
+| Request | Behavior |
+| --- | --- |
+| POST /api/v1/storage/{resource}/{path...} | Index the existing file. Requires manage access on the resource and an administrator token. Use `If-None-Match: *` for initial indexing or `If-Match` with the current quoted revision to index an external update. The successful JSON response includes the new revision, size, and BLAKE3 digest. |
+| GET /api/v1/storage/{resource}/{path...} | Return the currently indexed bytes and ETag, using the retained revision. An optional `revision` query parameter selects a retained revision of the same path. Requires read access on the resource. |
+
+A missing write precondition is 428 and a stale one is 409. Authorization precedes revision checks. The revision is opaque. The response includes the file size and BLAKE3 digest. This endpoint set is limited to indexing and reading shared files. It does not expose file or folder mutation.
+
+## Publication of indexed revisions
+
+1. Reopen the original beneath the anchored data root with no symlink or mount traversal. Check that the opened file is regular.
+2. Copy to a private file under `/system/retained`, hash the bytes, and reject the result if the source descriptor or reopened path indicates a concurrent change. Synchronize and verify the private copy.
+3. Synchronize the retained directory before committing the new metadata, ancestor revisions, and journal entry together. Recheck the session, permission, and expected revision inside that SQLite transaction.
+4. On failure before metadata commit the old indexed revision remains current. A failed operation may leave an unreferenced private copy. Cleanup of unreferenced content and version retention belongs to the later M2 cleanup work.
+
+This sequence does not mutate the working tree. Operations that modify it require the prepared-operation state machine in ADR 0010 and separate fault-injection tests.
+
+## Create an ordinary shared file
+
+`PUT /api/v1/storage/{resource}/{path...}` accepts a raw request body and requires write access and `If-None-Match: *`. The current endpoint accepts files up to 64 MiB. Parent folders must already exist. The authenticated uploader is charged for the current indexed size of files created through this endpoint.
+
+The server synchronizes an independent retained copy and a private staging file on the destination filesystem, then commits a prepared record with the staged inode identity. It rechecks authorization, quota, and the expected-absent condition before a no-replace rename. The destination directory and private staging directory are synchronized before metadata and the journal are committed together.
+
+`POST /api/v1/storage-restore/{resource}/{path...}` uses the same creation rules and size limit to restore a retained version to a free location within the same resource. Supply `source_path` and `revision` in JSON and `If-None-Match: *` in the request header. The source must be readable and the destination writable.
+
+On restart, a staging file that is still present indicates that publication did not consume it. Abort that operation and remove the private staged file. If staging is absent and the destination has the prepared inode and verified bytes, replay the metadata commit. If neither condition holds, preserve the retained bytes and block changes to the affected path and its ancestors or descendants until reconciliation.
+
+## History retention
+
+Administrators can read and update the policy at `/api/v1/storage-policy/history` with `max_age_days` and `max_previous_versions`. A zero value retains no previous versions. The server applies both limits at startup and periodically while running. The age starts when a newer revision supersedes the version. The current revision and prepared copies remain available. History cleanup does not delete ordinary files.
+
+## Recovery requirements for remaining mutations
+
+| Mutation | Prepared record and publication | Recovery |
+| --- | --- | --- |
+| Replace an indexed file | Record the source revision and old and new content identities, with an independent copy of each. Preserve the displaced ordinary file during publication. | Commit the new revision only if the displaced and published identities match the record. Keep both copies and block affected paths if either identity is ambiguous. |
+| Delete to trash | Record the source revision, original path, actor, and retained revision. Move the ordinary file into private staging before committing the tombstone and trash entry. | If the recorded source remains in place, abort safely. If the recorded source is staged and the original path is absent, finish the tombstone. Preserve ambiguous content and block affected paths. |
+| Move within a filesystem | Record both paths, source revision, and expected-absent destination. Publish with a no-replace rename after checking both permission scopes. | Complete only when the expected source identity is present at the destination and the source path is absent. Treat other ambiguous combinations as pending reconciliation. |
+| Move between filesystems | Prepare a checked and synchronized destination copy and preserve the source bytes independently before either publication step. Confirm the destination before retiring the source. | Finish each publication step idempotently from the persisted record. If either path contains an unexpected identity, preserve the available bytes and block both paths. |
+
+Folder operations apply subtree revision preconditions to the entire affected tree. Trash entries must protect referenced copies from history cleanup before trash mutations are enabled.
+
+`DELETE /api/v1/storage/{resource}/{path...}` requires write access and the exact quoted `If-Match` revision. The server verifies both the working file and its retained copy, records the expected inode, then renames the working file into private staging. It commits the trash record and delete event only after the staging file and source directory are synchronized. Recovery aborts a deletion that did not move the expected file, finishes a verified staged deletion, and preserves both paths on ambiguity. A file changed externally must be reconciled before deletion against its newer revision.
+
+## Periodic reconciliation of indexed files
+
+The periodic reconciliation pass checks indexed paths under the anchored data root. When the file identity or metadata changes, verify the resulting bytes and publish an external revision only if its content differs. File identity and metadata skip unnecessary reads, while BLAKE3 determines content changes. A second check in the publication transaction is required before retiring a missing indexed path. Inaccessible paths, missing resource roots, symbolic links, paths with pending writes, and other ambiguous observations remain indexed. The server verifies the retained copy and records external changes with an unknown actor. The ordinary data tree is untouched. Discovery of new paths and inotify hints are separate work.
+
+`GET /api/v1/storage-trash/{resource}` lists up to 100 newest trash entries visible under the caller's current read grant. The existing restore endpoint accepts the original path and revision from a trash entry. Trash retains copies for 30 days by default, independently of history limits. Administrators can read or set `max_age_days` using `/api/v1/storage-policy/trash`. A null value disables automatic expiration.
