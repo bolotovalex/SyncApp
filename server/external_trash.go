@@ -95,14 +95,37 @@ type indexedPath struct {
 func (s *state) maintainExternalChanges(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	var hints <-chan struct{}
+	watcher, err := startExternalWatcher(ctx)
+	if err == nil {
+		defer watcher.close()
+		hints = watcher.hints
+	}
 	for {
+		watcher.watch(s.storage.data)
 		if err := s.reconcileExternalChanges(ctx); err != nil && ctx.Err() == nil {
 			log.Print("external change reconciliation did not finish")
 		}
+		if err := s.discoverExternalFiles(ctx, watcher); err != nil && ctx.Err() == nil {
+			log.Print("external file discovery did not finish")
+		}
+		watcher.finishSweep()
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-hints:
+			debounce := time.NewTimer(500 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				debounce.Stop()
+				return
+			case <-debounce.C:
+			}
+			select {
+			case <-hints:
+			default:
+			}
 		}
 	}
 }

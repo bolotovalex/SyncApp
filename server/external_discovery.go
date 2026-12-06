@@ -1,0 +1,180 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"path"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+func (s *state) discoverExternalFiles(ctx context.Context, watcher *externalWatcher) error {
+	shared, err := openDataDirectory(s.storage.data, "shared")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer shared.Close()
+	watcher.watch(shared)
+	var scanErr error
+	for {
+		dirs, err := shared.ReadDir(128)
+		for _, dir := range dirs {
+			if dir.IsDir() && validUsername.MatchString(dir.Name()) {
+				if err := s.discoverDirectory(ctx, dir.Name(), ".", watcher); err != nil {
+					scanErr = err
+				}
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return scanErr
+		}
+		if err != nil {
+			return errors.Join(scanErr, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+}
+
+func (s *state) discoverDirectory(ctx context.Context, resource, relative string, watcher *externalWatcher) error {
+	target := "shared/" + resource
+	if relative != "." {
+		target += "/" + relative
+	}
+	dir, err := openDataDirectory(s.storage.data, target)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EXDEV) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	watcher.watch(dir)
+	var scanErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := dir.ReadDir(128)
+		var files []string
+		for _, entry := range entries {
+			child := path.Join(relative, entry.Name())
+			if !validStoragePath(child) {
+				continue
+			}
+			switch {
+			case entry.IsDir():
+				if err := s.discoverDirectory(ctx, resource, child, watcher); err != nil {
+					scanErr = err
+				}
+			case entry.Type().IsRegular():
+				files = append(files, child)
+			}
+		}
+		if err := s.indexDiscoveredBatch(ctx, resource, files); err != nil {
+			scanErr = err
+		}
+		if errors.Is(err, io.EOF) {
+			return scanErr
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (s *state) indexDiscoveredBatch(ctx context.Context, resource string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	args := make([]any, 1, len(paths)+1)
+	args[0] = resource
+	for _, relative := range paths {
+		args = append(args, relative)
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT path FROM indexed_files WHERE resource=? AND path IN (?"+strings.Repeat(",?", len(paths)-1)+")", args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	known := make(map[string]bool, len(paths))
+	for rows.Next() {
+		var relative string
+		if err := rows.Scan(&relative); err != nil {
+			return err
+		}
+		known[relative] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	var scanErr error
+	for _, relative := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !known[relative] {
+			if err := s.indexDiscoveredFile(ctx, indexedPath{resource: resource, relative: relative}); err != nil {
+				scanErr = err
+			}
+		}
+	}
+	return scanErr
+}
+
+func (s *state) indexDiscoveredFile(ctx context.Context, target indexedPath) error {
+	select {
+	case s.storage.indexing <- struct{}{}:
+		defer func() { <-s.storage.indexing }()
+	default:
+		return nil
+	}
+	item, err := s.storage.retainSource(ctx, target.target())
+	if errors.Is(err, errSourceChanged) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) ||
+		errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EXDEV) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	commitAttempted := false
+	defer func() {
+		if !commitAttempted {
+			_ = s.storage.retained.Remove(item.Revision)
+		}
+	}()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	occupied, err := occupiedIndex(ctx, tx, target)
+	if err != nil || occupied {
+		return err
+	}
+	pending, err := preparedConflict(ctx, tx, target.resource, target.relative)
+	if err != nil || pending {
+		return err
+	}
+	file, stat, err := s.storage.openSource(target.target())
+	if err != nil {
+		return nil
+	}
+	file.Close()
+	if sourceFingerprint(stat) != item.sourceFingerprint {
+		return nil
+	}
+	if err := publishIndex(ctx, tx, nil, target.resource, target.relative, item); err != nil {
+		return err
+	}
+	commitAttempted = true
+	return tx.Commit()
+}

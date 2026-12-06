@@ -219,3 +219,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Implemented expected-absent folder creation and revision reads. Folder publication uses private staging and a durable recovery record. Directory journal entries and ancestor revision changes commit atomically.
 - `docker compose -f deployment/compose.yaml build` passed formatting, vet, and all twelve Linux tests. Added coverage for occupied paths, missing parents, interrupted journal commit, repeated recovery, ancestor revisions, and file-directory collisions.
+
+### M2 external discovery and watcher — 2026-12-06
+
+- Added recursive discovery of new regular files in shared resources, with BLAKE3 verification and retained copies before metadata publication. Inotify hints coalesce and wake the same reconciliation pass. Periodic reconciliation remains active when watches are unavailable.
+- `docker compose -f deployment/compose.yaml build` passed formatting, vet, and all thirteen Linux tests. Added coverage for nested close-write hints, duplicate scan suppression, independent retained bytes, and skipping symbolic and hard links.
+- Discovery covers shared files and their ancestors. Empty external directories are not indexed. Cross-filesystem moves and recursive directory mutations remain open.
