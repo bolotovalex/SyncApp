@@ -196,6 +196,9 @@ func command(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 	if err := s.recoverMoves(ctx); err != nil {
 		return fmt.Errorf("recover prepared moves: %w", err)
 	}
+	if err := s.recoverFolders(ctx); err != nil {
+		return fmt.Errorf("recover prepared folders: %w", err)
+	}
 	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
 	maintenanceDone := make(chan struct{})
 	go func() {

@@ -214,3 +214,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Implemented atomic no-replace moves of indexed regular files within one filesystem, including moves between shared resources. Both resources require write access. Source history and file quota ownership survive the move. Startup recovery verifies both paths and commits the source and destination journal events together.
 - `docker compose -f deployment/compose.yaml build` passed formatting, vet, and all eleven Linux tests. Move coverage includes a stale source revision, missing destination permission, an occupied destination, rollback after an injected SQLite failure, and repeatable recovery without duplicate journal entries.
 - M2 remains in progress. Cross-filesystem moves, directory mutations, discovery of new external paths, and inotify hints are pending.
+
+### M2 folder creation — 2026-12-06
+
+- Implemented expected-absent folder creation and revision reads. Folder publication uses private staging and a durable recovery record. Directory journal entries and ancestor revision changes commit atomically.
+- `docker compose -f deployment/compose.yaml build` passed formatting, vet, and all twelve Linux tests. Added coverage for occupied paths, missing parents, interrupted journal commit, repeated recovery, ancestor revisions, and file-directory collisions.

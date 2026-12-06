@@ -131,8 +131,9 @@ func moveAccess(ctx context.Context, tx *sql.Tx, token string, op preparedMove) 
 func occupiedIndex(ctx context.Context, tx *sql.Tx, item indexedPath) (bool, error) {
 	var occupied bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM indexed_files WHERE resource=?
-		AND (path=? OR substr(path,1,length(?)+1)=?||'/' OR substr(?,1,length(path)+1)=path||'/'))`,
-		item.resource, item.relative, item.relative, item.relative, item.relative).Scan(&occupied)
+		AND (path=? OR substr(path,1,length(?)+1)=?||'/' OR substr(?,1,length(path)+1)=path||'/'))
+		OR EXISTS(SELECT 1 FROM folder_revisions WHERE resource=? AND path=?)`,
+		item.resource, item.relative, item.relative, item.relative, item.relative, item.resource, item.relative).Scan(&occupied)
 	return occupied, err
 }
 

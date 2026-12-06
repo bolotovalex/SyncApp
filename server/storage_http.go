@@ -22,6 +22,8 @@ func (s *state) storageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/storage/{resource}/{path...}", s.deleteFile)
 	mux.HandleFunc("POST /api/v1/storage-restore/{resource}/{path...}", s.restoreFileVersion)
 	mux.HandleFunc("POST /api/v1/storage-move/{resource}/{path...}", s.moveFile)
+	mux.HandleFunc("PUT /api/v1/storage-folders/{resource}/{path...}", s.createFolder)
+	mux.HandleFunc("GET /api/v1/storage-folders/{resource}/{path...}", s.readFolderRevision)
 	mux.HandleFunc("GET /api/v1/storage/{resource}/{path...}", s.readIndexedFile)
 	mux.HandleFunc("GET /api/v1/storage-policy/history", s.readHistoryPolicy)
 	mux.HandleFunc("PUT /api/v1/storage-policy/history", s.updateHistoryPolicy)
@@ -93,8 +95,9 @@ func indexingPreflight(ctx context.Context, tx *sql.Tx, user account, r *http.Re
 	}
 	var overlaps bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM indexed_files WHERE resource=?
-		AND (substr(path,1,length(?)+1)=?||'/' OR substr(?,1,length(path)+1)=path||'/'))`,
-		resource, relative, relative, relative).Scan(&overlaps)
+		AND (substr(path,1,length(?)+1)=?||'/' OR substr(?,1,length(path)+1)=path||'/'))
+		OR EXISTS(SELECT 1 FROM folder_revisions WHERE resource=? AND path=?)`,
+		resource, relative, relative, relative, resource, relative).Scan(&overlaps)
 	if err != nil {
 		return 0, err
 	}
