@@ -258,3 +258,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Implemented revision-checked no-replace directory moves with full tree verification, durable source and destination protection, and independent retained copies. Historical revisions and file ownership survive the move.
 - All fourteen Linux tests passed. Tree move regressions cover missing destination permission, stale source revisions, occupied targets, and recovery after an injected journal failure without duplicate publication.
+
+### M2 personal and shared moves — 2026-12-06
+
+- Enabled file and tree moves between personal and shared resources on the same filesystem. Destination personal ownership is charged with a recoverable quota reservation. Both source and destination permissions apply.
+- All fourteen Linux tests passed. Added individual and recursive move quota tests, ownership transfer, and a quota reservation check during recovery after a failed journal commit.

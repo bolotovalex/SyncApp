@@ -57,10 +57,7 @@ func (s *state) moveFile(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	_, sourcePersonal := personalOwner(resource)
-	_, destinationPersonal := personalOwner(input.Resource)
 	if !input.Absent || !validStorageResource(input.Resource) || !validStoragePath(input.Path) ||
-		((sourcePersonal || destinationPersonal) && resource != input.Resource) ||
 		(resource == input.Resource && relative == input.Path) {
 		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
 		return
@@ -177,11 +174,21 @@ func (s *state) checkMove(ctx context.Context, token, match string, op *prepared
 	if occupied {
 		return old, http.StatusConflict, nil
 	}
+	reservation, status, err := checkMoveQuota(ctx, tx, op.source, op.destination, op.item.Revision, false)
+	if err != nil || status != http.StatusOK {
+		return old, status, err
+	}
 	if !persist {
 		return old, http.StatusOK, nil
 	}
 	op.source.revision = old.Revision
 	op.actor = user.ID
+	if err := s.storage.ensurePersonalRoot(op.destination.resource); err != nil {
+		return old, 0, err
+	}
+	if err := saveMoveQuota(ctx, tx, op.item.Revision, reservation); err != nil {
+		return old, 0, err
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_moves VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 		op.source.resource, op.source.relative, op.source.revision, op.destination.resource, op.destination.relative,
 		op.item.Revision, op.item.Digest, op.item.Size, op.device, op.inode, op.actor); err != nil {
@@ -197,6 +204,13 @@ func (s *state) publishMove(ctx context.Context, token string, op preparedMove) 
 	}
 	defer tx.Rollback()
 	_, status, err := moveAccess(ctx, tx, token, op)
+	if err != nil {
+		return 0, err
+	}
+	if status != http.StatusOK {
+		return s.abortMove(ctx, tx, op, status)
+	}
+	_, status, err = checkMoveQuota(ctx, tx, op.source, op.destination, op.item.Revision, false)
 	if err != nil {
 		return 0, err
 	}
@@ -281,6 +295,9 @@ func (s *state) matchesMoveFile(ctx context.Context, op preparedMove, location i
 }
 
 func (s *state) abortMove(ctx context.Context, tx *sql.Tx, op preparedMove, status int) (int, error) {
+	if err := releaseMoveQuota(ctx, tx, op.item.Revision); err != nil {
+		return 0, err
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM prepared_moves WHERE revision=?", op.item.Revision); err != nil {
 		return 0, err
 	}
@@ -309,6 +326,9 @@ func finishMove(ctx context.Context, tx *sql.Tx, op preparedMove) error {
 			destination.resource, destination.relative, owner.Int64); err != nil {
 			return err
 		}
+	}
+	if err := releaseMoveQuota(ctx, tx, op.item.Revision); err != nil {
+		return err
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM prepared_moves WHERE revision=?", op.item.Revision)
 	return err

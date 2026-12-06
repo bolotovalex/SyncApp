@@ -50,7 +50,8 @@ func quotaUsage(ctx context.Context, tx *sql.Tx, owner int64, ignoreRevision str
 		UNION ALL SELECT size FROM prepared_creates WHERE actor=? AND revision<>?
 		UNION ALL SELECT reservation FROM prepared_replacements WHERE owner=? AND revision<>?
 		UNION ALL SELECT reservation FROM prepared_tree_restores WHERE owner=? AND revision<>?
-	)`, owner, owner, ignoreRevision, owner, ignoreRevision, owner, ignoreRevision).Scan(&usage)
+		UNION ALL SELECT size FROM move_quota_reservations WHERE owner=? AND revision<>?
+	)`, owner, owner, ignoreRevision, owner, ignoreRevision, owner, ignoreRevision, owner, ignoreRevision).Scan(&usage)
 	return usage, err
 }
 

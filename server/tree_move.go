@@ -56,10 +56,7 @@ func (s *state) moveFolderTree(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	_, sourcePersonal := personalOwner(resource)
-	_, destinationPersonal := personalOwner(input.Resource)
 	if !input.Absent || !validStorageResource(input.Resource) || !validStoragePath(input.Path) ||
-		((sourcePersonal || destinationPersonal) && resource != input.Resource) ||
 		(resource == input.Resource && (relative == input.Path || strings.HasPrefix(input.Path, relative+"/") || strings.HasPrefix(relative, input.Path+"/"))) {
 		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
 		return
@@ -151,6 +148,10 @@ func (s *state) prepareTreeMove(ctx context.Context, token, match string, op *pr
 	if occupied {
 		return nil, http.StatusConflict, nil
 	}
+	reservation, status, err := checkMoveQuota(ctx, tx, op.source.indexedPath, op.destination.indexedPath, op.destination.revision, true)
+	if err != nil || status != http.StatusOK {
+		return nil, status, err
+	}
 	if !persist {
 		dir, err := openDataDirectory(s.storage.data, op.source.target())
 		if err != nil {
@@ -168,6 +169,12 @@ func (s *state) prepareTreeMove(ctx context.Context, token, match string, op *pr
 		return entries, http.StatusOK, err
 	}
 	op.destination.actor = user.ID
+	if err := s.storage.ensurePersonalRoot(op.destination.resource); err != nil {
+		return nil, 0, err
+	}
+	if err := saveMoveQuota(ctx, tx, op.destination.revision, reservation); err != nil {
+		return nil, 0, err
+	}
 	raw, err := json.Marshal(op.destination.restoreEntries)
 	if err != nil {
 		return nil, 0, err
@@ -215,6 +222,13 @@ func (s *state) publishTreeMove(ctx context.Context, token string, op preparedTr
 	}
 	defer tx.Rollback()
 	_, status, err := treeMoveAccess(ctx, tx, token, op)
+	if err != nil {
+		return 0, err
+	}
+	if status != http.StatusOK {
+		return s.abortTreeMove(ctx, tx, op, status)
+	}
+	_, status, err = checkMoveQuota(ctx, tx, op.source.indexedPath, op.destination.indexedPath, op.destination.revision, true)
 	if err != nil {
 		return 0, err
 	}
@@ -295,6 +309,9 @@ func (s *state) openTreeMoveParents(op preparedTreeMove) (*os.File, *os.File, er
 }
 
 func (s *state) abortTreeMove(ctx context.Context, tx *sql.Tx, op preparedTreeMove, status int) (int, error) {
+	if err := releaseMoveQuota(ctx, tx, op.destination.revision); err != nil {
+		return 0, err
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM prepared_tree_moves WHERE revision=?", op.destination.revision); err != nil {
 		return 0, err
 	}
@@ -340,7 +357,11 @@ func finishTreeMove(ctx context.Context, tx *sql.Tx, op preparedTreeMove, entrie
 	if err := publishFolderMetadata(ctx, tx, op.destination); err != nil {
 		return err
 	}
+	_, personal := personalOwner(op.destination.resource)
 	for relative, owner := range owners {
+		if personal {
+			break
+		}
 		target := op.destination.relative + "/" + relative
 		if owner.Valid {
 			if _, err := tx.ExecContext(ctx, "UPDATE file_owners SET owner=? WHERE resource=? AND path=?",
@@ -351,6 +372,9 @@ func finishTreeMove(ctx context.Context, tx *sql.Tx, op preparedTreeMove, entrie
 			op.destination.resource, target); err != nil {
 			return err
 		}
+	}
+	if err := releaseMoveQuota(ctx, tx, op.destination.revision); err != nil {
+		return err
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM prepared_tree_moves WHERE revision=?", op.destination.revision)
 	return err

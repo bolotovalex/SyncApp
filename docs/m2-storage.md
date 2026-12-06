@@ -2,7 +2,7 @@
 
 ## Personal resources
 
-The storage routes also accept `personal:<account-id>`, using the numeric ID returned by `/api/v1/auth/me`. Personal files live under `/data/users/<account-id>`. Only the owning account can access its files, folders, history, and trash. Shared grants and administrator status do not confer access. The server creates the personal root on its first authorized write. External files placed in an existing personal root are attributed to its owner for quota usage. Moves within a personal resource use the same path rules as shared moves. Moves between personal and shared resources are deferred.
+The storage routes also accept `personal:<account-id>`, using the numeric ID returned by `/api/v1/auth/me`. Personal files live under `/data/users/<account-id>`. Only the owning account can access its files, folders, history, and trash. Shared grants and administrator status do not confer access. The server creates the personal root on its first authorized write. External files placed in an existing personal root are attributed to its owner for quota usage. Moves between personal and shared resources require write access on both sides. A move into personal storage transfers quota ownership to that account, with a durable reservation before publication. Moves into a shared resource preserve file ownership.
 
 ## Initial shared-file indexing
 
