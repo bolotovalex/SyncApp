@@ -5,6 +5,20 @@ info:
 security:
   - bearer: []
 paths:
+  /api/v1/sync/events/{resource}:
+    parameters:
+      - $ref: '#/components/parameters/resource'
+    get:
+      operationId: subscribeToChanges
+      description: Upgrade over WSS, then receive JSON journal_changed hints. Replay through the journal endpoint.
+      responses:
+        '101': {description: WebSocket connection established}
+        '400': {description: Invalid resource or upgrade request}
+        '401': {description: Authentication required}
+        '403': {description: Access or origin denied}
+        '426': {description: WebSocket upgrade required}
+        '429': {description: Connection limit reached}
+        '503': {description: Storage unavailable}
   /api/v1/sync/snapshot/{resource}:
     parameters:
       - $ref: '#/components/parameters/resource'

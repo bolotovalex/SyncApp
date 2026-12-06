@@ -38,7 +38,7 @@ Gate: fault injection at filesystem/database boundaries, external overwrite/dele
 ## M3 — Sync protocol
 - [ ] OpenAPI contracts, snapshot/cursor pagination, journal replay, and recovery after cursor and idempotency outcome expiry per ADR 0012.
 - [ ] Block manifests, integrity checks, resumable upload/download, idempotent commit and cancellation per ADR 0020. Define block sizes, wire formats, cancellation and expiry in the M3 contract.
-- [ ] WebSocket hints with reconnect and missed-event handling.
+- [x] WebSocket hints with reconnect and missed-event handling.
 Gate: duplicate requests, stale revisions (409), interrupted transfers, corrupted blocks and missed hints tested. Server never resolves conflicts.
 
 ## M4 — Portable sync engine
@@ -291,3 +291,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Defined the [sync read contract](docs/m3-sync.md) and [OpenAPI document](docs/m3-openapi.yaml). Added authenticated snapshot pagination, ordered resource-scoped replay, protected cursors, and configurable journal expiry.
 - Linux vet and all seventeen tests passed, including watermark changes during pagination, resource isolation, replay after the snapshot, expired checkpoint recovery, and authorization changes.
 - M3 remains in progress. Mutation idempotency, block transfers, and WebSocket hints remain pending.
+
+### M3 WebSocket hints — 2026-12-06
+
+- Added bearer-authenticated, resource-scoped WebSocket hints. Connections send a hint on connect and after observing new committed entries, recheck access, and close on server shutdown. Clients recover missed updates by replaying their saved journal cursor.
+- Linux vet and all eighteen tests passed, including live hints, reconnect and replay, denied cross-origin upgrades, revoked access, and server shutdown.
+- M3 remains in progress. Mutation idempotency and block transfers remain pending.

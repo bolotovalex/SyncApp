@@ -15,3 +15,9 @@ An expired journal checkpoint returns 410. Obtain a fresh snapshot and reconcile
 ## Retention
 
 Administrators can get and put `{"retention_days":30}` at `/api/v1/sync/policy`. The accepted range is 1–3650 days. Reads enforce the replay expiry immediately. A background cleanup removes the expired contiguous journal prefix and records the last removed sequence. Client mutation idempotency is a separate M3 deliverable.
+
+## WebSocket hints
+
+Connect using `wss://<server>/api/v1/sync/events/{resource}` and the same bearer header as the REST API. The server sends `{"type":"journal_changed"}` immediately after connecting and when it observes a new committed entry for that resource. Multiple changes can produce one hint. Hints contain no file metadata or checkpoints; the client reads the journal from its last applied cursor, including on reconnect. Keep periodic reconciliation active if a connection or hint is missed. Only jobs with the on-change trigger use hints to initiate synchronization.
+
+Send pong replies to WebSocket pings. The server does not accept application messages. It periodically checks current session and resource access and closes with code 1008 when access ends. The pre-upgrade status is 401 for missing authentication, 403 for denied access or origin, and 429 when the server connection limit is reached.

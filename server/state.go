@@ -18,10 +18,12 @@ import (
 )
 
 type state struct {
-	db           *sql.DB
-	id           string
-	passwordGate passwordGate
-	storage      *fileStorage
+	db             *sql.DB
+	id             string
+	passwordGate   passwordGate
+	storage        *fileStorage
+	syncEventSlots chan struct{}
+	shutdown       context.Context
 }
 
 func openState(ctx context.Context, root string) (*state, error) {
@@ -40,7 +42,7 @@ func openState(ctx context.Context, root string) (*state, error) {
 		db.Close()
 		return nil, err
 	}
-	return &state{db: db, id: id}, nil
+	return &state{db: db, id: id, syncEventSlots: make(chan struct{}, syncEventConnectionLimit), shutdown: ctx}, nil
 }
 
 func initializeState(ctx context.Context, db *sql.DB) (string, error) {
