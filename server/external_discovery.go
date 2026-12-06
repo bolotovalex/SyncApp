@@ -15,7 +15,13 @@ import (
 )
 
 func (s *state) discoverExternalFiles(ctx context.Context, watcher *externalWatcher) error {
-	shared, err := openDataDirectory(s.storage.data, "shared")
+	sharedErr := s.discoverResourceRoots(ctx, watcher, "shared")
+	personalErr := s.discoverResourceRoots(ctx, watcher, "users")
+	return errors.Join(sharedErr, personalErr)
+}
+
+func (s *state) discoverResourceRoots(ctx context.Context, watcher *externalWatcher, base string) error {
+	shared, err := openDataDirectory(s.storage.data, base)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -28,10 +34,28 @@ func (s *state) discoverExternalFiles(ctx context.Context, watcher *externalWatc
 	for {
 		dirs, err := shared.ReadDir(128)
 		for _, dir := range dirs {
-			if dir.IsDir() && validUsername.MatchString(dir.Name()) {
-				if err := s.discoverDirectory(ctx, dir.Name(), ".", watcher); err != nil {
-					scanErr = err
+			if !dir.IsDir() {
+				continue
+			}
+			resource := dir.Name()
+			if base == "users" {
+				resource = "personal:" + resource
+				id, ok := personalOwner(resource)
+				if !ok {
+					continue
 				}
+				var exists bool
+				if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=?)", id).Scan(&exists); err != nil {
+					return err
+				}
+				if !exists {
+					continue
+				}
+			} else if !validUsername.MatchString(resource) {
+				continue
+			}
+			if err := s.discoverDirectory(ctx, resource, ".", watcher); err != nil {
+				scanErr = err
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -47,7 +71,7 @@ func (s *state) discoverExternalFiles(ctx context.Context, watcher *externalWatc
 }
 
 func (s *state) discoverDirectory(ctx context.Context, resource, relative string, watcher *externalWatcher) error {
-	target := "shared/" + resource
+	target := resourceRoot(resource)
 	if relative != "." {
 		target += "/" + relative
 	}

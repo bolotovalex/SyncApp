@@ -28,7 +28,7 @@ type folderPage struct {
 func (s *state) listFolder(w http.ResponseWriter, r *http.Request) {
 	resource, relative := r.PathValue("resource"), r.PathValue("path")
 	after := r.URL.Query().Get("after")
-	if !validUsername.MatchString(resource) || (relative != "" && !validStoragePath(relative)) ||
+	if !validStorageResource(resource) || (relative != "" && !validStoragePath(relative)) ||
 		(after != "" && (!validStoragePath(after) || strings.Contains(after, "/"))) {
 		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
 		return

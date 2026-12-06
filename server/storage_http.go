@@ -38,7 +38,7 @@ func (s *state) storageRoutes(mux *http.ServeMux) {
 
 func storageTarget(r *http.Request) (resource, relative string, ok bool) {
 	resource, relative = r.PathValue("resource"), r.PathValue("path")
-	return resource, relative, validUsername.MatchString(resource) && validStoragePath(relative)
+	return resource, relative, validStorageResource(resource) && validStoragePath(relative)
 }
 
 func currentRevision(ctx context.Context, q accountQuery, resource, relative string) (indexedRevision, error) {
@@ -68,6 +68,12 @@ func revisionPrecondition(r *http.Request, item indexedRevision) int {
 }
 
 func storageAccess(ctx context.Context, tx *sql.Tx, user account, resource string, required int) (int, error) {
+	if owner, personal := personalOwner(resource); personal {
+		if user.ID != owner {
+			return http.StatusForbidden, nil
+		}
+		return http.StatusOK, nil
+	}
 	permission, err := effectivePermission(ctx, tx, user.ID, resource)
 	if err != nil {
 		return 0, err
@@ -130,7 +136,7 @@ func (s *state) indexFile(w http.ResponseWriter, r *http.Request) {
 		sendReply(w, reply{http.StatusTooManyRequests, nil}, nil)
 		return
 	}
-	item, err := s.storage.retainSource(ctx, "shared/"+resource+"/"+relative)
+	item, err := s.storage.retainSource(ctx, resourceRoot(resource)+"/"+relative)
 	switch {
 	case errors.Is(err, errSourceChanged):
 		sendReply(w, reply{http.StatusConflict, nil}, nil)
@@ -196,6 +202,11 @@ func publishIndex(ctx context.Context, tx *sql.Tx, actor any, resource, relative
 	}
 	if err := touchAncestors(ctx, tx, resource, relative); err != nil {
 		return err
+	}
+	if owner, personal := personalOwner(resource); personal {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO file_owners VALUES(?,?,?) ON CONFLICT DO NOTHING", resource, relative, owner); err != nil {
+			return err
+		}
 	}
 	_, err := tx.ExecContext(ctx, "INSERT INTO change_log(resource,path,revision,actor,committed_at) VALUES(?,?,?,?,?)",
 		resource, relative, item.Revision, actor, now)

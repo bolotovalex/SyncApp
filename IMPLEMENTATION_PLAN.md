@@ -237,3 +237,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - `docker compose -f deployment/compose.yaml build` passed formatting, vet, and thirteen tests. The final cross-compiled test binary also passed all thirteen tests when executed in a Linux container, including external folder discovery and retirement, stale listing rejection, and manual trash permissions.
 - A fresh Compose install and restart with temporary volumes passed verified HTTPS with the folder trash migration and discovery worker enabled.
 - M2 remains in progress. Recursive folder mutations, cross-filesystem moves, and personal storage coverage remain pending.
+
+### M2 personal storage — 2026-12-06
+
+- Added owner-only personal resources backed by ordinary files under `/data/users/<account-id>`. Reused the revision, folder, and trash operations with a separate access check. Discovered external personal files count toward the owner's quota.
+- The Linux test suite passed all fourteen tests, including isolation from another account with administrator privileges, ordinary-file placement, external discovery, and quota denial.
+- M2 remains in progress. Recursive folder mutations, cross-filesystem moves, and transfers between personal and shared resources remain pending.

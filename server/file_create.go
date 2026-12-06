@@ -276,6 +276,9 @@ func (s *state) prepareCreate(ctx context.Context, token string, op *preparedCre
 	if err != nil || status != http.StatusOK || !persist {
 		return status, err
 	}
+	if err := s.storage.ensurePersonalRoot(op.resource); err != nil {
+		return 0, err
+	}
 	op.actor = user.ID
 	if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_creates VALUES (?,?,?,?,?,?,?,?)",
 		op.resource, op.relative, op.Revision, op.Digest, op.Size, op.actor, op.device, op.inode); err != nil {
@@ -340,7 +343,7 @@ func (s *state) publishCreate(ctx context.Context, token string, op preparedCrea
 	return http.StatusCreated, tx.Commit()
 }
 
-func (op preparedCreate) target() string { return "shared/" + op.resource + "/" + op.relative }
+func (op preparedCreate) target() string { return resourceRoot(op.resource) + "/" + op.relative }
 
 func (s *fileStorage) verifyPublication(ctx context.Context, op preparedCreate) error {
 	file, stat, err := s.openSource(op.target())
@@ -383,7 +386,7 @@ func finishCreate(ctx context.Context, tx *sql.Tx, op preparedCreate) error {
 	if err := publishIndex(ctx, tx, op.actor, op.resource, op.relative, op.indexedRevision); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO file_owners VALUES(?,?,?)", op.resource, op.relative, op.actor); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO file_owners VALUES(?,?,?) ON CONFLICT DO NOTHING", op.resource, op.relative, op.actor); err != nil {
 		return err
 	}
 	return removePrepared(ctx, tx, op.Revision)

@@ -176,11 +176,11 @@ func (s *state) indexedPathsAfter(ctx context.Context, after indexedPath) ([]ind
 }
 
 func (item indexedPath) target() string {
-	return "shared/" + item.resource + "/" + item.relative
+	return resourceRoot(item.resource) + "/" + item.relative
 }
 
 func (s *state) reconcileExternalPath(ctx context.Context, item indexedPath) error {
-	if !validUsername.MatchString(item.resource) || !validStoragePath(item.relative) {
+	if !validStorageResource(item.resource) || !validStoragePath(item.relative) {
 		return nil
 	}
 	file, stat, err := s.storage.openSource(item.target())
@@ -259,10 +259,10 @@ func (s *state) reconcileExternalOverwrite(ctx context.Context, candidate indexe
 }
 
 func (s *fileStorage) originalMissing(item indexedPath) bool {
-	if !validUsername.MatchString(item.resource) || !validStoragePath(item.relative) {
+	if !validStorageResource(item.resource) || !validStoragePath(item.relative) {
 		return false
 	}
-	dir, err := openDataDirectory(s.data, "shared/"+item.resource)
+	dir, err := openDataDirectory(s.data, resourceRoot(item.resource))
 	if err != nil {
 		return false
 	}
@@ -276,7 +276,7 @@ func (s *fileStorage) originalMissing(item indexedPath) bool {
 		return false
 	}
 	// A missing or replaced resource root is ambiguous, not a series of file deletions.
-	current, err := openDataDirectory(s.data, "shared/"+item.resource)
+	current, err := openDataDirectory(s.data, resourceRoot(item.resource))
 	if err != nil {
 		return false
 	}
@@ -361,7 +361,7 @@ func retireIndex(ctx context.Context, tx *sql.Tx, candidate indexedPath, revisio
 
 func (s *state) listTrash(w http.ResponseWriter, r *http.Request) {
 	resource := r.PathValue("resource")
-	if !validUsername.MatchString(resource) {
+	if !validStorageResource(resource) {
 		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
 		return
 	}
@@ -397,7 +397,7 @@ func (s *state) listTrash(w http.ResponseWriter, r *http.Request) {
 
 func (s *state) removeTrashEntry(w http.ResponseWriter, r *http.Request) {
 	resource, revision := r.PathValue("resource"), r.PathValue("revision")
-	if !validUsername.MatchString(resource) || revision == "" || len(revision) > 128 {
+	if !validStorageResource(resource) || revision == "" || len(revision) > 128 {
 		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
 		return
 	}

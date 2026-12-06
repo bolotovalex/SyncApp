@@ -160,6 +160,9 @@ func (s *state) prepareFolder(ctx context.Context, token string, op *preparedFol
 	if !persist {
 		return http.StatusOK, nil
 	}
+	if err := s.storage.ensurePersonalRoot(op.resource); err != nil {
+		return 0, err
+	}
 	op.actor = user.ID
 	if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_folders(resource,path,revision,device,inode,actor) VALUES(?,?,?,?,?,?)",
 		op.resource, op.relative, op.revision, op.device, op.inode, op.actor); err != nil {

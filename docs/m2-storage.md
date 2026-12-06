@@ -1,5 +1,9 @@
 # M2 storage contract
 
+## Personal resources
+
+The storage routes also accept `personal:<account-id>`, using the numeric ID returned by `/api/v1/auth/me`. Personal files live under `/data/users/<account-id>`. Only the owning account can access its files, folders, history, and trash. Shared grants and administrator status do not confer access. The server creates the personal root on its first authorized write. External files placed in an existing personal root are attributed to its owner for quota usage. Moves within a personal resource use the same path rules as shared moves. Moves between personal and shared resources are deferred.
+
 ## Initial shared-file indexing
 
 The operator creates a shared folder under `/data/shared/<resource>`. The resource identifier is the one used by the M1 grant API. Indexing reads an existing regular file without changing it. It rejects symlinks, hard-linked files, nested mount crossings, and ambiguous relative paths. The data root and system root are operator-controlled directories. The Linux kernel must support `openat2` and procfs file descriptors.

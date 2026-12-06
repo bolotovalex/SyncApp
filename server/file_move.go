@@ -57,7 +57,10 @@ func (s *state) moveFile(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	if !input.Absent || !validUsername.MatchString(input.Resource) || !validStoragePath(input.Path) ||
+	_, sourcePersonal := personalOwner(resource)
+	_, destinationPersonal := personalOwner(input.Resource)
+	if !input.Absent || !validStorageResource(input.Resource) || !validStoragePath(input.Path) ||
+		((sourcePersonal || destinationPersonal) && resource != input.Resource) ||
 		(resource == input.Resource && relative == input.Path) {
 		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
 		return
@@ -302,7 +305,7 @@ func finishMove(ctx context.Context, tx *sql.Tx, op preparedMove) error {
 		return err
 	}
 	if owner.Valid {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO file_owners VALUES(?,?,?)",
+		if _, err := tx.ExecContext(ctx, "INSERT INTO file_owners VALUES(?,?,?) ON CONFLICT DO NOTHING",
 			destination.resource, destination.relative, owner.Int64); err != nil {
 			return err
 		}
