@@ -21,6 +21,7 @@ func (s *state) storageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/storage/{resource}/{path...}", s.createFile)
 	mux.HandleFunc("DELETE /api/v1/storage/{resource}/{path...}", s.deleteFile)
 	mux.HandleFunc("POST /api/v1/storage-restore/{resource}/{path...}", s.restoreFileVersion)
+	mux.HandleFunc("POST /api/v1/storage-move/{resource}/{path...}", s.moveFile)
 	mux.HandleFunc("GET /api/v1/storage/{resource}/{path...}", s.readIndexedFile)
 	mux.HandleFunc("GET /api/v1/storage-policy/history", s.readHistoryPolicy)
 	mux.HandleFunc("PUT /api/v1/storage-policy/history", s.updateHistoryPolicy)

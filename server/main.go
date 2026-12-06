@@ -193,6 +193,9 @@ func command(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 	if err := s.recoverReplacements(ctx); err != nil {
 		return fmt.Errorf("recover prepared replacements: %w", err)
 	}
+	if err := s.recoverMoves(ctx); err != nil {
+		return fmt.Errorf("recover prepared moves: %w", err)
+	}
 	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
 	maintenanceDone := make(chan struct{})
 	go func() {

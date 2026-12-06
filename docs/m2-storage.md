@@ -38,7 +38,6 @@ Administrators can read and update the policy at `/api/v1/storage-policy/history
 
 | Mutation | Prepared record and publication | Recovery |
 | --- | --- | --- |
-| Move within a filesystem | Record both paths, source revision, and expected-absent destination. Publish with a no-replace rename after checking both permission scopes. | Complete only when the expected source identity is present at the destination and the source path is absent. Treat other ambiguous combinations as pending reconciliation. |
 | Move between filesystems | Prepare a checked and synchronized destination copy and preserve the source bytes independently before either publication step. Confirm the destination before retiring the source. | Finish each publication step idempotently from the persisted record. If either path contains an unexpected identity, preserve the available bytes and block both paths. |
 
 Folder operations apply subtree revision preconditions to the entire affected tree. Trash entries must protect referenced copies from history cleanup before trash mutations are enabled.
@@ -48,6 +47,12 @@ Folder operations apply subtree revision preconditions to the entire affected tr
 ## Replace an indexed shared file
 
 Replacement uses the same raw-body `PUT` endpoint with the exact quoted `If-Match` revision. The server verifies the old working file and its retained copy and records both inode identities before atomically exchanging the working and staging paths. It commits only after verifying the new file and the displaced old file. The quota applies to the existing owner, or to the writer if the file had no charged owner. Growth reserves only its additional bytes while publication is pending. Recovery completes a verified exchange, aborts a verified unperformed exchange, and preserves both paths when their identities or digests disagree with the record.
+
+## Move an indexed shared file
+
+`POST /api/v1/storage-move/{resource}/{path...}` accepts `destination_resource`, `destination_path`, and `destination_absent: true` in JSON. It requires the exact source revision in `If-Match`, write grants on both resources, and an existing destination parent. The source and destination must be on the same filesystem within the anchored data root.
+
+An atomic no-replace rename preserves the ordinary file's identity and ownership. The source disappears from the current index, its previous revision remains in history, and the destination receives a new revision. Both journal entries commit together. The server preserves an independent copy before renaming. Recovery verifies the recorded inode and BLAKE3 content before completing an interrupted move. Occupied destinations return 409. Ambiguous source or destination states remain protected by the prepared record.
 
 ## Periodic reconciliation of indexed files
 

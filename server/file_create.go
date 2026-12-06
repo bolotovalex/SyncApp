@@ -153,6 +153,8 @@ func preparedConflict(ctx context.Context, tx *sql.Tx, resource, relative string
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (
 		SELECT resource,path FROM prepared_creates UNION ALL SELECT resource,path FROM prepared_deletes
 		UNION ALL SELECT resource,path FROM prepared_replacements
+		UNION ALL SELECT resource,path FROM prepared_moves
+		UNION ALL SELECT destination_resource,destination_path FROM prepared_moves
 	) WHERE resource=?
 		AND (path=? OR substr(path,1,length(?)+1)=?||'/' OR substr(?,1,length(path)+1)=path||'/'))`,
 		resource, relative, relative, relative, relative).Scan(&exists)
@@ -164,10 +166,7 @@ func canCreate(ctx context.Context, tx *sql.Tx, user account, op preparedCreate,
 	if err != nil || status != http.StatusOK {
 		return status, err
 	}
-	var occupied bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM indexed_files WHERE resource=?
-		AND (path=? OR substr(path,1,length(?)+1)=?||'/' OR substr(?,1,length(path)+1)=path||'/'))`,
-		op.resource, op.relative, op.relative, op.relative, op.relative).Scan(&occupied)
+	occupied, err := occupiedIndex(ctx, tx, indexedPath{resource: op.resource, relative: op.relative})
 	if err != nil {
 		return 0, err
 	}

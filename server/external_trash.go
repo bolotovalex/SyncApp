@@ -308,11 +308,18 @@ func (s *state) reconcileExternalDelete(ctx context.Context, candidate indexedPa
 
 func commitTrash(ctx context.Context, tx *sql.Tx, candidate indexedPath, revision string, actor any, staged string) error {
 	now := time.Now().Unix()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO storage_trash(revision,resource,path,deleted_at,staged) VALUES (?,?,?,?,?)",
+		revision, candidate.resource, candidate.relative, now, staged); err != nil {
+		return err
+	}
+	return retireIndex(ctx, tx, candidate, revision, actor, now)
+}
+
+func retireIndex(ctx context.Context, tx *sql.Tx, candidate indexedPath, revision string, actor any, now int64) error {
 	for _, operation := range []struct {
 		query string
 		args  []any
 	}{
-		{"INSERT INTO storage_trash(revision,resource,path,deleted_at,staged) VALUES (?,?,?,?,?)", []any{revision, candidate.resource, candidate.relative, now, staged}},
 		{"DELETE FROM file_owners WHERE resource=? AND path=?", []any{candidate.resource, candidate.relative}},
 		{"DELETE FROM indexed_files WHERE resource=? AND path=?", []any{candidate.resource, candidate.relative}},
 		{"UPDATE file_revisions SET superseded_at=? WHERE revision=?", []any{now, revision}},
