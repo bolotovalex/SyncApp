@@ -275,3 +275,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Added recoverable cross-filesystem moves of complete indexed folder trees. The destination tree is verified and synced before the original is retired. A prepared record protects ambiguous paths and cleanup verifies the recorded tree identity.
 - Linux vet and all fifteen tests passed, including a tmpfs destination, preserved empty directories, an injected journal failure, an externally edited source in the partial-move window, and repeat recovery.
 - M2 remains in progress. General write support on mounted resource roots remains pending.
+
+### M2 full retained storage — 2026-12-06
+
+- Verified real ENOSPC on an isolated 1 MiB Linux tmpfs. Create and replace returned HTTP 507 without changing working bytes or the journal. Failed external retention preserved the previous revision, and reconciliation committed the external revision once capacity returned.
+- All sixteen Linux tests passed in a disposable container with separate mount fixtures for cross-filesystem moves and retained storage exhaustion.
