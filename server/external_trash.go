@@ -366,14 +366,16 @@ func (s *state) listTrash(w http.ResponseWriter, r *http.Request) {
 		Path      string `json:"path"`
 		Revision  string `json:"revision"`
 		DeletedAt int64  `json:"deleted_at"`
+		Directory bool   `json:"is_directory"`
 	}
 	s.transaction(w, r, func(ctx context.Context, tx *sql.Tx, user account, _ *http.Request) (reply, error) {
 		status, err := storageAccess(ctx, tx, user, resource, 1)
 		if err != nil || status != http.StatusOK {
 			return reply{status, nil}, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT path,revision,deleted_at FROM storage_trash
-			WHERE resource=? ORDER BY deleted_at DESC,revision LIMIT 100`, resource)
+		rows, err := tx.QueryContext(ctx, `SELECT path,revision,deleted_at,0 FROM storage_trash WHERE resource=?
+			UNION ALL SELECT path,revision,deleted_at,1 FROM folder_trash WHERE resource=?
+			ORDER BY 3 DESC,2 LIMIT 100`, resource, resource)
 		if err != nil {
 			return reply{}, err
 		}
@@ -381,7 +383,7 @@ func (s *state) listTrash(w http.ResponseWriter, r *http.Request) {
 		entries := make([]trashEntry, 0)
 		for rows.Next() {
 			var entry trashEntry
-			if err := rows.Scan(&entry.Path, &entry.Revision, &entry.DeletedAt); err != nil {
+			if err := rows.Scan(&entry.Path, &entry.Revision, &entry.DeletedAt, &entry.Directory); err != nil {
 				return reply{}, err
 			}
 			entries = append(entries, entry)

@@ -125,6 +125,10 @@ func (s *state) queueExpiredHistory(ctx context.Context, now time.Time) (int64, 
 		WHERE deleted_at <= ?-(SELECT max_age_days*86400 FROM trash_policy WHERE singleton=1)`, now.Unix()); err != nil {
 		return 0, err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM folder_trash
+		WHERE deleted_at <= ?-(SELECT max_age_days*86400 FROM trash_policy WHERE singleton=1)`, now.Unix()); err != nil {
+		return 0, err
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO history_cleanup
 		WITH ranked AS (
 			SELECT revision,superseded_at,

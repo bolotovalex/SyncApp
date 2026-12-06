@@ -225,3 +225,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Added recursive discovery of new regular files in shared resources, with BLAKE3 verification and retained copies before metadata publication. Inotify hints coalesce and wake the same reconciliation pass. Periodic reconciliation remains active when watches are unavailable.
 - `docker compose -f deployment/compose.yaml build` passed formatting, vet, and all thirteen Linux tests. Added coverage for nested close-write hints, duplicate scan suppression, independent retained bytes, and skipping symbolic and hard links.
 - Discovery covers shared files and their ancestors. Empty external directories are not indexed. Cross-filesystem moves and recursive directory mutations remain open.
+
+### M2 empty-folder trash and restore — 2026-12-06
+
+- Added revision-checked removal of empty folders and restoration to an absent path. Interrupted deletes recover from the staged inode, use the same trash retention policy, and leave ambiguous staged content untouched.
+- `docker compose -f deployment/compose.yaml build` passed formatting, vet, and all thirteen Linux tests. Folder coverage includes stale ancestor revisions, nonempty-folder rejection, replay after injected journal failure, restore conflicts, and expiry.

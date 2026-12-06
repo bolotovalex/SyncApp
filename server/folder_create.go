@@ -35,6 +35,7 @@ type preparedFolder struct {
 	indexedPath
 	device, inode string
 	actor         int64
+	oldRevision   string
 }
 
 func (s *state) createFolder(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +44,10 @@ func (s *state) createFolder(w http.ResponseWriter, r *http.Request) {
 		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
 		return
 	}
+	s.createFolderAt(w, r, resource, relative)
+}
+
+func (s *state) createFolderAt(w http.ResponseWriter, r *http.Request, resource, relative string) {
 	if len(r.Header.Values("If-None-Match")) != 1 || r.Header.Get("If-None-Match") != "*" || len(r.Header.Values("If-Match")) != 0 {
 		sendReply(w, reply{http.StatusPreconditionRequired, nil}, nil)
 		return
@@ -156,7 +161,7 @@ func (s *state) prepareFolder(ctx context.Context, token string, op *preparedFol
 		return http.StatusOK, nil
 	}
 	op.actor = user.ID
-	if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_folders VALUES(?,?,?,?,?,?)",
+	if _, err := tx.ExecContext(ctx, "INSERT INTO prepared_folders(resource,path,revision,device,inode,actor) VALUES(?,?,?,?,?,?)",
 		op.resource, op.relative, op.revision, op.device, op.inode, op.actor); err != nil {
 		return 0, err
 	}
@@ -241,7 +246,7 @@ func finishFolder(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
 }
 
 func (s *state) recoverFolders(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, "SELECT resource,path,revision,device,inode,actor FROM prepared_folders")
+	rows, err := s.db.QueryContext(ctx, "SELECT resource,path,revision,device,inode,actor,old_revision FROM prepared_folders")
 	if err != nil {
 		return err
 	}
@@ -249,7 +254,7 @@ func (s *state) recoverFolders(ctx context.Context) error {
 	var operations []preparedFolder
 	for rows.Next() {
 		var op preparedFolder
-		if err := rows.Scan(&op.resource, &op.relative, &op.revision, &op.device, &op.inode, &op.actor); err != nil {
+		if err := rows.Scan(&op.resource, &op.relative, &op.revision, &op.device, &op.inode, &op.actor, &op.oldRevision); err != nil {
 			return err
 		}
 		operations = append(operations, op)
@@ -259,7 +264,11 @@ func (s *state) recoverFolders(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, op := range operations {
-		if err := s.recoverFolder(ctx, op); err != nil {
+		recoverOperation := s.recoverFolder
+		if op.oldRevision != "" {
+			recoverOperation = s.recoverFolderDelete
+		}
+		if err := recoverOperation(ctx, op); err != nil {
 			return err
 		}
 	}
