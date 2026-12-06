@@ -137,11 +137,20 @@ func verifyTreeDirectory(ctx context.Context, tree *fileStorage, dir *os.File, p
 	return nil
 }
 
-func (s *state) finishFolderDeletion(ctx context.Context, tx *sql.Tx, op preparedFolder) error {
+func (s *state) finishFolderDeletion(ctx context.Context, tx *sql.Tx, stage *os.File, op preparedFolder) error {
+	globalDevice, _, err := directoryIdentity(s.storage.staging)
+	if err != nil {
+		return err
+	}
 	if !op.recursive {
+		if op.device != globalDevice {
+			if err := queueCrossTreeCleanup(ctx, tx, op, op.revision, nil); err != nil {
+				return err
+			}
+		}
 		return finishFolderDelete(ctx, tx, op)
 	}
-	staged, err := openDataDirectory(s.storage.staging, op.revision)
+	staged, err := openDataDirectory(stage, op.revision)
 	if err != nil {
 		return err
 	}
@@ -192,12 +201,18 @@ func (s *state) finishFolderDeletion(ctx context.Context, tx *sql.Tx, op prepare
 	if err := touchAncestors(ctx, tx, op.resource, op.relative); err != nil {
 		return err
 	}
-	manifest, err := json.Marshal(entries)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO staged_tree_cleanup VALUES(?,?)", op.revision, manifest); err != nil {
-		return err
+	if op.device != globalDevice {
+		if err := queueCrossTreeCleanup(ctx, tx, op, op.revision, entries); err != nil {
+			return err
+		}
+	} else {
+		manifest, err := json.Marshal(entries)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO staged_tree_cleanup VALUES(?,?)", op.revision, manifest); err != nil {
+			return err
+		}
 	}
 	_, err = tx.ExecContext(ctx, "DELETE FROM prepared_folders WHERE revision=?", op.revision)
 	return err
@@ -213,10 +228,10 @@ func archiveTreeFolder(ctx context.Context, tx *sql.Tx, op preparedFolder, relat
 	return err
 }
 
-func (s *state) recoverRecursiveDelete(ctx context.Context, op preparedFolder) error {
-	staged, err := openDataDirectory(s.storage.staging, op.revision)
+func (s *state) recoverRecursiveDelete(ctx context.Context, stage *os.File, op preparedFolder) error {
+	staged, err := openDataDirectory(stage, op.revision)
 	if errors.Is(err, fs.ErrNotExist) {
-		original, err := openDataDirectory(s.storage.data, op.target())
+		original, err := s.storage.openWorkingDirectory(op.target())
 		if err != nil {
 			return nil
 		}
@@ -234,12 +249,12 @@ func (s *state) recoverRecursiveDelete(ctx context.Context, op preparedFolder) e
 	if !folderIdentityMatches(staged, op) || !s.storage.originalMissing(op.indexedPath) {
 		return nil
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if err != nil {
 		return err
 	}
 	defer parent.Close()
-	if err := s.syncDelete(parent); err != nil {
+	if err := syncMoveParents(parent, stage); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -247,7 +262,7 @@ func (s *state) recoverRecursiveDelete(ctx context.Context, op preparedFolder) e
 		return err
 	}
 	defer tx.Rollback()
-	if err := s.finishFolderDeletion(ctx, tx, op); errors.Is(err, errSourceChanged) {
+	if err := s.finishFolderDeletion(ctx, tx, stage, op); errors.Is(err, errSourceChanged) {
 		return nil
 	} else if err != nil {
 		return err

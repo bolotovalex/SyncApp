@@ -105,7 +105,7 @@ func (s *state) prepareFolderDelete(ctx context.Context, token, match string, op
 	if descendants && !op.recursive {
 		return http.StatusConflict, nil
 	}
-	dir, err := openDataDirectory(s.storage.data, op.target())
+	dir, err := s.storage.openWorkingDirectory(op.target())
 	if err != nil {
 		return http.StatusConflict, nil
 	}
@@ -154,11 +154,16 @@ func (s *state) publishFolderDelete(ctx context.Context, token string, op prepar
 	if status != http.StatusOK {
 		return s.abortFolder(ctx, tx, op, status)
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if err != nil {
 		return 0, err
 	}
 	defer parent.Close()
+	stage, err := s.storage.openWriteStage(op.resource, op.device)
+	if err != nil {
+		return 0, err
+	}
+	defer stage.Close()
 	current, err := openDataDirectory(parent, path.Base(op.relative))
 	if err != nil {
 		return s.abortFolder(ctx, tx, op, http.StatusConflict)
@@ -176,33 +181,34 @@ func (s *state) publishFolderDelete(ctx context.Context, token string, op prepar
 	if !verified {
 		return s.abortFolder(ctx, tx, op, http.StatusConflict)
 	}
-	err = unix.Renameat2(int(parent.Fd()), path.Base(op.relative), int(s.storage.staging.Fd()), op.revision, unix.RENAME_NOREPLACE)
+	err = unix.Renameat2(int(parent.Fd()), path.Base(op.relative), int(stage.Fd()), op.revision, unix.RENAME_NOREPLACE)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s.abortFolder(ctx, tx, op, http.StatusConflict)
 	}
 	if err != nil {
 		return 0, err
 	}
-	if !op.recursive && !s.matchesDeletedFolder(op) {
+	if !op.recursive && !s.matchesDeletedFolder(stage, op) {
 		return 0, errSourceChanged
 	}
-	if err := s.syncDelete(parent); err != nil {
+	if err := syncMoveParents(parent, stage); err != nil {
 		return 0, err
 	}
-	if err := s.finishFolderDeletion(ctx, tx, op); err != nil {
+	if err := s.finishFolderDeletion(ctx, tx, stage, op); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	if !op.recursive {
-		s.storage.discardFolder(op.revision)
+		cleanup := fileStorage{staging: stage}
+		cleanup.discardFolder(op.revision)
 	}
 	return http.StatusNoContent, nil
 }
 
-func (s *state) matchesDeletedFolder(op preparedFolder) bool {
-	dir, err := openDataDirectory(s.storage.staging, op.revision)
+func (s *state) matchesDeletedFolder(stage *os.File, op preparedFolder) bool {
+	dir, err := openDataDirectory(stage, op.revision)
 	if err != nil {
 		return false
 	}
@@ -237,11 +243,16 @@ func retireFolderIndex(ctx context.Context, tx *sql.Tx, item indexedPath, revisi
 }
 
 func (s *state) recoverFolderDelete(ctx context.Context, op preparedFolder) error {
-	if op.recursive {
-		return s.recoverRecursiveDelete(ctx, op)
+	stage, err := s.storage.openWriteStage(op.resource, op.device)
+	if err != nil {
+		return nil
 	}
-	if !s.matchesDeletedFolder(op) {
-		staged, err := openDataDirectory(s.storage.staging, op.revision)
+	defer stage.Close()
+	if op.recursive {
+		return s.recoverRecursiveDelete(ctx, stage, op)
+	}
+	if !s.matchesDeletedFolder(stage, op) {
+		staged, err := openDataDirectory(stage, op.revision)
 		if err == nil {
 			staged.Close()
 			return nil
@@ -249,7 +260,7 @@ func (s *state) recoverFolderDelete(ctx context.Context, op preparedFolder) erro
 		if !errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		original, err := openDataDirectory(s.storage.data, op.target())
+		original, err := s.storage.openWorkingDirectory(op.target())
 		if err != nil {
 			return nil
 		}
@@ -260,12 +271,12 @@ func (s *state) recoverFolderDelete(ctx context.Context, op preparedFolder) erro
 		_, err = s.db.ExecContext(ctx, "DELETE FROM prepared_folders WHERE revision=?", op.revision)
 		return err
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if err != nil {
 		return err
 	}
 	defer parent.Close()
-	if err := s.syncDelete(parent); err != nil {
+	if err := syncMoveParents(parent, stage); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -273,13 +284,14 @@ func (s *state) recoverFolderDelete(ctx context.Context, op preparedFolder) erro
 		return err
 	}
 	defer tx.Rollback()
-	if err := finishFolderDelete(ctx, tx, op); err != nil {
+	if err := s.finishFolderDeletion(ctx, tx, stage, op); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	s.storage.discardFolder(op.revision)
+	cleanup := fileStorage{staging: stage}
+	cleanup.discardFolder(op.revision)
 	return nil
 }
 

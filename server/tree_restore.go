@@ -167,7 +167,7 @@ func (s *fileStorage) stageRestoredEntry(ctx context.Context, parent *os.File, i
 		return item, err
 	}
 	op := preparedCreate{indexedRevision: indexedRevision{Revision: rand.Text()}}
-	if err := s.stageCreation(ctx, &op, reader); err != nil {
+	if err := s.stageCreationAt(ctx, s.staging, &op, reader); err != nil {
 		return item, err
 	}
 	if op.Size != item.Size || op.Digest != item.Digest {

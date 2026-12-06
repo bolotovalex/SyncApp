@@ -76,14 +76,21 @@ func (s *state) createFolderAt(w http.ResponseWriter, r *http.Request, resource,
 		sendReply(w, reply{http.StatusTooManyRequests, nil}, nil)
 		return
 	}
-	if err := s.storage.stageFolderRestore(ctx, &op, archive); err != nil {
+	stage, err := s.storage.openWriteStage(resource, "")
+	if err != nil {
+		sendStorageError(w, err)
+		return
+	}
+	defer stage.Close()
+	staging := fileStorage{staging: stage, retained: s.storage.retained}
+	if err := staging.stageFolderRestore(ctx, &op, archive); err != nil {
 		sendStorageError(w, err)
 		return
 	}
 	status, err = s.prepareFolder(ctx, token, &op, true)
 	if err != nil || status != http.StatusOK {
 		if err == nil {
-			s.storage.discardFolderOperation(ctx, op)
+			staging.discardFolderOperation(ctx, op)
 		}
 		sendReply(w, reply{status, nil}, err)
 		return
@@ -214,7 +221,7 @@ func (s *state) publishFolder(ctx context.Context, token string, op preparedFold
 	if status != http.StatusOK {
 		return s.abortFolder(ctx, tx, op, status)
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if errors.Is(err, fs.ErrNotExist) {
 		return s.abortFolder(ctx, tx, op, http.StatusNotFound)
 	}
@@ -225,7 +232,12 @@ func (s *state) publishFolder(ctx context.Context, token string, op preparedFold
 		return 0, err
 	}
 	defer parent.Close()
-	err = unix.Renameat2(int(s.storage.staging.Fd()), op.revision, int(parent.Fd()), path.Base(op.relative), unix.RENAME_NOREPLACE)
+	stage, err := s.storage.openWriteStage(op.resource, op.device)
+	if err != nil {
+		return 0, err
+	}
+	defer stage.Close()
+	err = unix.Renameat2(int(stage.Fd()), op.revision, int(parent.Fd()), path.Base(op.relative), unix.RENAME_NOREPLACE)
 	if errors.Is(err, fs.ErrExist) {
 		return s.abortFolder(ctx, tx, op, http.StatusConflict)
 	}
@@ -235,7 +247,7 @@ func (s *state) publishFolder(ctx context.Context, token string, op preparedFold
 	if err != nil {
 		return 0, err
 	}
-	published, err := openDataDirectory(s.storage.data, op.target())
+	published, err := s.storage.openWorkingDirectory(op.target())
 	if err != nil {
 		return 0, err
 	}
@@ -246,7 +258,7 @@ func (s *state) publishFolder(ctx context.Context, token string, op preparedFold
 	if err := s.verifyRestoredFolder(ctx, published, op); err != nil {
 		return 0, err
 	}
-	if err := s.syncDelete(parent); err != nil {
+	if err := syncMoveParents(parent, stage); err != nil {
 		return 0, err
 	}
 	if err := finishFolder(ctx, tx, op); err != nil {
@@ -262,7 +274,20 @@ func (s *state) abortFolder(ctx context.Context, tx *sql.Tx, op preparedFolder, 
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	s.storage.discardFolderOperation(ctx, op)
+	if op.oldRevision == "" {
+		stage, err := s.storage.openWriteStage(op.resource, op.device)
+		if err == nil {
+			defer stage.Close()
+			staged, err := openDataDirectory(stage, op.revision)
+			if err == nil {
+				defer staged.Close()
+				if folderIdentityMatches(staged, op) {
+					staging := fileStorage{staging: stage, retained: s.storage.retained}
+					staging.discardFolderOperation(ctx, op)
+				}
+			}
+		}
+	}
 	return status, nil
 }
 
@@ -331,7 +356,12 @@ func (s *state) recoverFolders(ctx context.Context) error {
 }
 
 func (s *state) recoverFolder(ctx context.Context, op preparedFolder) error {
-	staged, stagingErr := openDataDirectory(s.storage.staging, op.revision)
+	stage, err := s.storage.openWriteStage(op.resource, op.device)
+	if err != nil {
+		return nil
+	}
+	defer stage.Close()
+	staged, stagingErr := openDataDirectory(stage, op.revision)
 	if stagingErr == nil {
 		matches := folderIdentityMatches(staged, op)
 		staged.Close()
@@ -349,7 +379,7 @@ func (s *state) recoverFolder(ctx context.Context, op preparedFolder) error {
 	if !errors.Is(stagingErr, fs.ErrNotExist) {
 		return nil
 	}
-	published, err := openDataDirectory(s.storage.data, op.target())
+	published, err := s.storage.openWorkingDirectory(op.target())
 	if err != nil {
 		return nil
 	}
@@ -360,12 +390,12 @@ func (s *state) recoverFolder(ctx context.Context, op preparedFolder) error {
 	if err := s.verifyRestoredFolder(ctx, published, op); err != nil {
 		return nil
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if err != nil {
 		return err
 	}
 	defer parent.Close()
-	if err := s.syncDelete(parent); err != nil {
+	if err := syncMoveParents(parent, stage); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

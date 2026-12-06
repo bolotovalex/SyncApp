@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -218,5 +220,102 @@ func TestCrossFilesystemMoveRecovery(t *testing.T) {
 	}
 	if err := s.db.QueryRow("SELECT COUNT(*) FROM cross_tree_cleanup").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("cross-tree cleanup records %d: %v", count, err)
+	}
+
+	const mountedURL = "/api/v1/storage/archive/mounted.txt"
+	mutate := func(method, url, body, revision string, want int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(method, url, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		if revision == "" {
+			r.Header.Set("If-None-Match", "*")
+		} else {
+			r.Header.Set("If-Match", strconv.Quote(revision))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d, want %d", method, url, w.Code, want)
+		}
+		return w.Body.Bytes()
+	}
+	created := identityJSON[indexedRevision](t, mutate(http.MethodPut, mountedURL, "first", "", 201))
+	if _, err := s.db.Exec(`CREATE TRIGGER stop_mounted_replace BEFORE INSERT ON change_log
+		WHEN NEW.path='mounted.txt' BEGIN SELECT RAISE(ABORT,'test mounted replacement failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	mutate(http.MethodPut, mountedURL, "second", created.Revision, 503)
+	if _, err := s.db.Exec("DROP TRIGGER stop_mounted_replace"); err != nil {
+		t.Fatal(err)
+	}
+	var pendingRevision string
+	if err := s.db.QueryRow("SELECT revision FROM prepared_replacements WHERE resource='archive' AND path='mounted.txt'").Scan(&pendingRevision); err != nil {
+		t.Fatal(err)
+	}
+	identityRequest(t, h, "PUT", "/api/v1/storage-policy/history", token, `{"max_age_days":30,"max_previous_versions":0}`, 204)
+	if err := s.cleanHistory(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for revision, want := range map[string]string{created.Revision: "first", pendingRevision: "second"} {
+		file, err := s.storage.retained.Open(revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bytes, err := io.ReadAll(file)
+		file.Close()
+		if err != nil || string(bytes) != want {
+			t.Fatalf("cleanup altered live or prepared content %q: %v", revision, err)
+		}
+	}
+	for range 2 {
+		if err := s.recoverReplacements(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replaced, err := currentRevision(ctx, s.db, "archive", "mounted.txt")
+	if err != nil || replaced.Revision == created.Revision {
+		t.Fatalf("replacement revision was not recovered: %v", err)
+	}
+	mutate(http.MethodDelete, mountedURL, "", replaced.Revision, 204)
+	identityRequest(t, h, "GET", mountedURL, token, "", 404)
+	mutate(http.MethodPost, "/api/v1/storage-restore/archive/restored.txt",
+		`{"source_path":"mounted.txt","revision":"`+replaced.Revision+`"}`, "", 201)
+	if got := string(identityRequest(t, h, "GET", "/api/v1/storage/archive/restored.txt", token, "", 200)); got != "second" {
+		t.Fatalf("restored mounted bytes %q", got)
+	}
+	if err := s.cleanCrossMoveStaging(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM cross_move_cleanup").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("mounted file cleanup records %d: %v", count, err)
+	}
+	const mountedFolder = "/api/v1/storage-folders/archive/tree"
+	mutate(http.MethodPut, mountedFolder+"/added", "", "", 201)
+	folder := identityJSON[map[string]string](t, identityRequest(t, h, "GET", mountedFolder, token, "", 200))
+	if _, err := s.db.Exec(`CREATE TRIGGER stop_mounted_folder_delete BEFORE INSERT ON change_log
+		WHEN NEW.resource='archive' AND NEW.kind='delete' BEGIN SELECT RAISE(ABORT,'test mounted folder deletion failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	mutate(http.MethodDelete, mountedFolder+"?recursive=true", "", folder["revision"], 503)
+	if _, err := s.db.Exec("DROP TRIGGER stop_mounted_folder_delete"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.recoverFolders(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	identityRequest(t, h, "GET", mountedFolder, token, "", 404)
+	mutate(http.MethodPost, "/api/v1/storage-folder-restore/archive/tree",
+		`{"source_path":"tree","revision":"`+folder["revision"]+`"}`, "", 201)
+	identityRequest(t, h, "GET", mountedFolder+"/added", token, "", 200)
+	if got := string(identityRequest(t, h, "GET", "/api/v1/storage/archive/tree/item.txt", token, "", 200)); got != content {
+		t.Fatalf("restored mounted tree bytes %q", got)
+	}
+	if err := s.cleanCrossTreeStaging(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM cross_tree_cleanup").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("mounted folder cleanup records %d: %v", count, err)
 	}
 }

@@ -6,7 +6,7 @@ Inspect the repository and acceptance evidence before changing milestone status.
 |---|---|---|
 | M0 Design and prototypes | — | DONE |
 | M1 Server foundation | M0 | DONE |
-| M2 Durable storage | M1 | IN PROGRESS |
+| M2 Durable storage | M1 | DONE |
 | M3 Sync protocol | M2 | NOT STARTED |
 | M4 Portable sync engine | M3 | NOT STARTED |
 | M5 Web client | M2, M3 | NOT STARTED |
@@ -29,10 +29,10 @@ Gate: documented contracts, threat model, recovery state machine and successful 
 Gate: fresh install and restart preserve state; authentication, revocation and cross-user denial tests pass; no secrets in logs.
 
 ## M2 — Durable storage
-- [ ] File metadata, safe path resolution, CRUD, revision preconditions, durable journal. Verify that a committed descendant mutation invalidates a stale recursive delete or folder move per ADR 0011.
-- [ ] Staged writes, durable prepared-operation records and repeatable recovery per ADR 0010, disk-full handling, trash (30 days), versions and restore.
-- [ ] External watcher and reconciliation with verified independent copies per ADR 0009. Test that failed retention preserves the previous indexed revision and prevents publication of a new one.
-- [ ] Apply configurable version history retention per ADR 0015 and verify that cleanup preserves content still referenced by live revisions, trash, and prepared operations.
+- [x] File metadata, safe path resolution, CRUD, revision preconditions, durable journal. Verify that a committed descendant mutation invalidates a stale recursive delete or folder move per ADR 0011.
+- [x] Staged writes, durable prepared-operation records and repeatable recovery per ADR 0010, disk-full handling, trash (30 days), versions and restore.
+- [x] External watcher and reconciliation with verified independent copies per ADR 0009. Test that failed retention preserves the previous indexed revision and prevents publication of a new one.
+- [x] Apply configurable version history retention per ADR 0015 and verify that cleanup preserves content still referenced by live revisions, trash, and prepared operations.
 Gate: fault injection at filesystem/database boundaries, external overwrite/delete recovery, permission and traversal tests; no acknowledged data loss under tested failure model.
 
 ## M3 — Sync protocol
@@ -280,3 +280,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Verified real ENOSPC on an isolated 1 MiB Linux tmpfs. Create and replace returned HTTP 507 without changing working bytes or the journal. Failed external retention preserved the previous revision, and reconciliation committed the external revision once capacity returned.
 - All sixteen Linux tests passed in a disposable container with separate mount fixtures for cross-filesystem moves and retained storage exhaustion.
+
+### M2 acceptance — 2026-12-06
+
+- Completed create, replace, delete and restore on resource roots mounted on separate Linux filesystems. Recovery checks the working and staged identities, and retained revisions remain independent under the system root.
+- All sixteen Linux tests passed in a disposable container with a distinct resource filesystem and a 1 MiB retained-storage filesystem. The gate covers stale subtree revisions, cross-resource permission denials, traversal and symlink rejection, external overwrite and deletion, real ENOSPC, journal failure during publication, repeat recovery, and retention of live, trash and prepared bytes.

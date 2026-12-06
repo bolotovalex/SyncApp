@@ -89,7 +89,16 @@ func inodeIdentity(stat unix.Stat_t) (string, string) {
 }
 
 func (s *fileStorage) stageCreation(ctx context.Context, op *preparedCreate, input io.Reader) error {
-	fd, err := unix.Openat(int(s.staging.Fd()), op.Revision, unix.O_CREAT|unix.O_EXCL|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	stage, err := s.openWriteStage(op.resource, "")
+	if err != nil {
+		return err
+	}
+	defer stage.Close()
+	return s.stageCreationAt(ctx, stage, op, input)
+}
+
+func (s *fileStorage) stageCreationAt(ctx context.Context, stage *os.File, op *preparedCreate, input io.Reader) error {
+	fd, err := unix.Openat(int(stage.Fd()), op.Revision, unix.O_CREAT|unix.O_EXCL|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
 	}
@@ -97,14 +106,15 @@ func (s *fileStorage) stageCreation(ctx context.Context, op *preparedCreate, inp
 	defer staged.Close()
 	retained, err := s.retained.OpenFile(op.Revision, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
-		_ = unix.Unlinkat(int(s.staging.Fd()), op.Revision, 0)
+		_ = unix.Unlinkat(int(stage.Fd()), op.Revision, 0)
 		return err
 	}
 	defer retained.Close()
 	complete := false
 	defer func() {
 		if !complete {
-			s.discardCreate(op.Revision, true)
+			_ = unix.Unlinkat(int(stage.Fd()), op.Revision, 0)
+			_ = s.retained.Remove(op.Revision)
 		}
 	}()
 	digest := blake3.New(32, nil)
@@ -134,7 +144,7 @@ func (s *fileStorage) stageCreation(ctx context.Context, op *preparedCreate, inp
 	if err := dir.Sync(); err != nil {
 		return err
 	}
-	if err := s.staging.Sync(); err != nil {
+	if err := stage.Sync(); err != nil {
 		return err
 	}
 	complete = true
@@ -146,6 +156,22 @@ func (s *fileStorage) discardCreate(revision string, retained bool) {
 	if retained {
 		_ = s.retained.Remove(revision)
 	}
+}
+
+func (s *fileStorage) discardPreparedCreate(op preparedCreate) {
+	stage, err := s.openWriteStage(op.resource, op.device)
+	if err == nil {
+		defer stage.Close()
+		file, stat, err := openStagedFile(stage, op.Revision)
+		if err == nil {
+			file.Close()
+			device, inode := inodeIdentity(stat)
+			if device == op.device && inode == op.inode {
+				_ = unix.Unlinkat(int(stage.Fd()), op.Revision, 0)
+			}
+		}
+	}
+	_ = s.retained.Remove(op.Revision)
 }
 
 func preparedConflict(ctx context.Context, tx *sql.Tx, resource, relative string) (bool, error) {
@@ -248,7 +274,7 @@ func (s *state) createSharedFile(w http.ResponseWriter, r *http.Request, resourc
 	status, err = s.prepareCreate(ctx, bearer(r), &op, true)
 	if err != nil || status != http.StatusOK {
 		if err == nil {
-			s.storage.discardCreate(op.Revision, true)
+			s.storage.discardPreparedCreate(op)
 		}
 		sendReply(w, reply{status, nil}, err)
 		return
@@ -309,7 +335,7 @@ func (s *state) publishCreate(ctx context.Context, token string, op preparedCrea
 	if status != http.StatusOK {
 		return s.abortCreate(ctx, tx, op, status)
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if errors.Is(err, fs.ErrNotExist) {
 		return s.abortCreate(ctx, tx, op, http.StatusNotFound)
 	}
@@ -320,7 +346,12 @@ func (s *state) publishCreate(ctx context.Context, token string, op preparedCrea
 		return 0, err
 	}
 	defer parent.Close()
-	err = unix.Renameat2(int(s.storage.staging.Fd()), op.Revision, int(parent.Fd()), path.Base(op.relative), unix.RENAME_NOREPLACE)
+	stage, err := s.storage.openWriteStage(op.resource, op.device)
+	if err != nil {
+		return 0, err
+	}
+	defer stage.Close()
+	err = unix.Renameat2(int(stage.Fd()), op.Revision, int(parent.Fd()), path.Base(op.relative), unix.RENAME_NOREPLACE)
 	if errors.Is(err, fs.ErrExist) {
 		return s.abortCreate(ctx, tx, op, http.StatusConflict)
 	}
@@ -333,7 +364,7 @@ func (s *state) publishCreate(ctx context.Context, token string, op preparedCrea
 	if err := parent.Sync(); err != nil {
 		return 0, err
 	}
-	if err := s.storage.staging.Sync(); err != nil {
+	if err := stage.Sync(); err != nil {
 		return 0, err
 	}
 	if err := s.storage.verifyPublication(ctx, op); err != nil {
@@ -348,7 +379,7 @@ func (s *state) publishCreate(ctx context.Context, token string, op preparedCrea
 func (op preparedCreate) target() string { return resourceRoot(op.resource) + "/" + op.relative }
 
 func (s *fileStorage) verifyPublication(ctx context.Context, op preparedCreate) error {
-	file, stat, err := s.openSource(op.target())
+	file, stat, err := s.openWorkingSource(op.target())
 	if err != nil {
 		return err
 	}
@@ -375,7 +406,7 @@ func (s *state) abortCreate(ctx context.Context, tx *sql.Tx, op preparedCreate, 
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	s.storage.discardCreate(op.Revision, true)
+	s.storage.discardPreparedCreate(op)
 	return status, nil
 }
 
@@ -421,8 +452,13 @@ func (s *state) recoverCreates(ctx context.Context) error {
 }
 
 func (s *state) recoverCreate(ctx context.Context, op preparedCreate) error {
+	stage, err := s.storage.openWriteStage(op.resource, op.device)
+	if err != nil {
+		return nil
+	}
+	defer stage.Close()
 	var stat unix.Stat_t
-	statErr := unix.Fstatat(int(s.storage.staging.Fd()), op.Revision, &stat, unix.AT_SYMLINK_NOFOLLOW)
+	statErr := unix.Fstatat(int(stage.Fd()), op.Revision, &stat, unix.AT_SYMLINK_NOFOLLOW)
 	if statErr == nil {
 		device, inode := inodeIdentity(stat)
 		if device != op.device || inode != op.inode {
@@ -440,7 +476,7 @@ func (s *state) recoverCreate(ctx context.Context, op preparedCreate) error {
 		_, err := s.abortCreate(ctx, tx, op, http.StatusNoContent)
 		return err
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if err != nil {
 		return err
 	}
@@ -448,7 +484,7 @@ func (s *state) recoverCreate(ctx context.Context, op preparedCreate) error {
 	if err := parent.Sync(); err != nil {
 		return err
 	}
-	if err := s.storage.staging.Sync(); err != nil {
+	if err := stage.Sync(); err != nil {
 		return err
 	}
 	if err := finishCreate(ctx, tx, op); err != nil {

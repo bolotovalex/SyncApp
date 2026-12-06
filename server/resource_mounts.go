@@ -11,6 +11,38 @@ import (
 
 const mountStageDirectory = ".personal-drive-mount-stage"
 
+// openWriteStage returns an owned descriptor. Legacy preparations and writes
+// on the data filesystem use the global stage.
+func (s *fileStorage) openWriteStage(resource, device string) (*os.File, error) {
+	stagingDevice, _, err := directoryIdentity(s.staging)
+	if err != nil {
+		return nil, err
+	}
+	if resource != "" && device == "" {
+		root, err := s.openWorkingDirectory(resourceRoot(resource))
+		if err == nil {
+			device, _, err = directoryIdentity(root)
+			root.Close()
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	if device != "" && device != stagingDevice {
+		stage, err := s.openMountStage(resource)
+		if err != nil {
+			return nil, err
+		}
+		actual, _, err := directoryIdentity(stage)
+		if err != nil || actual != device {
+			stage.Close()
+			return nil, errSourceChanged
+		}
+		return stage, nil
+	}
+	return openDataDirectory(s.staging, ".")
+}
+
 func (s *fileStorage) openResourceRoot(target string) (*os.File, string, error) {
 	parts := strings.SplitN(target, "/", 3)
 	if len(parts) < 2 || (parts[0] != "shared" && parts[0] != "users") ||

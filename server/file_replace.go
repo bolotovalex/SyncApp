@@ -88,12 +88,16 @@ func (s *state) replaceFile(w http.ResponseWriter, r *http.Request, resource, re
 	status, err = s.prepareReplacement(ctx, bearer(r), r.Header.Get("If-Match"), &op, true)
 	if err != nil || status != http.StatusOK {
 		if err == nil {
-			s.storage.discardCreate(op.Revision, true)
+			s.storage.discardPreparedCreate(op.preparedCreate)
 		}
 		sendReply(w, reply{status, nil}, err)
 		return
 	}
 	status, err = s.publishReplacement(ctx, bearer(r), op)
+	if errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT) {
+		sendStorageError(w, err)
+		return
+	}
 	if err != nil || status != http.StatusOK {
 		sendReply(w, reply{status, nil}, err)
 		return
@@ -178,7 +182,7 @@ func (s *state) prepareReplacement(ctx context.Context, token, match string, op 
 	if err != nil || status != http.StatusOK || !persist {
 		return status, err
 	}
-	file, stat, err := s.storage.openSource(op.target())
+	file, stat, err := s.storage.openWorkingSource(op.target())
 	if err != nil {
 		return http.StatusConflict, nil
 	}
@@ -224,25 +228,30 @@ func (s *state) publishReplacement(ctx context.Context, token string, op prepare
 	if status != http.StatusOK {
 		return s.abortReplacement(ctx, tx, op, status)
 	}
-	if !s.matchesReplacement(ctx, op, false) {
+	stage, err := s.storage.openWriteStage(op.resource, op.device)
+	if err != nil {
+		return 0, err
+	}
+	defer stage.Close()
+	if !s.matchesReplacement(ctx, stage, op, false) {
 		return s.abortReplacement(ctx, tx, op, http.StatusConflict)
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if err != nil {
 		return 0, err
 	}
 	defer parent.Close()
-	err = unix.Renameat2(int(s.storage.staging.Fd()), op.Revision, int(parent.Fd()), path.Base(op.relative), unix.RENAME_EXCHANGE)
+	err = unix.Renameat2(int(stage.Fd()), op.Revision, int(parent.Fd()), path.Base(op.relative), unix.RENAME_EXCHANGE)
 	if err != nil {
 		return 0, err
 	}
-	if !s.matchesReplacement(ctx, op, true) {
+	if !s.matchesReplacement(ctx, stage, op, true) {
 		return 0, errSourceChanged
 	}
-	if err := s.syncDelete(parent); err != nil {
+	if err := syncMoveParents(parent, stage); err != nil {
 		return 0, err
 	}
-	if err := finishReplacement(ctx, tx, op); err != nil {
+	if err := s.finishReplacement(ctx, tx, stage, op); err != nil {
 		return 0, err
 	}
 	return http.StatusOK, tx.Commit()
@@ -254,8 +263,8 @@ func verifiedIdentity(ctx context.Context, file *os.File, stat unix.Stat_t, item
 	return actualDevice == device && actualInode == inode && verifyRetained(ctx, file, item) == nil
 }
 
-func (s *state) matchesReplacement(ctx context.Context, op preparedReplacement, exchanged bool) bool {
-	staged, stagedStat, err := openStagedFile(s.storage.staging, op.Revision)
+func (s *state) matchesReplacement(ctx context.Context, stage *os.File, op preparedReplacement, exchanged bool) bool {
+	staged, stagedStat, err := openStagedFile(stage, op.Revision)
 	if err != nil {
 		return false
 	}
@@ -266,7 +275,7 @@ func (s *state) matchesReplacement(ctx context.Context, op preparedReplacement, 
 	if !verifiedIdentity(ctx, staged, stagedStat, op.indexedRevision, op.device, op.inode) {
 		return false
 	}
-	original, originalStat, err := s.storage.openSource(op.target())
+	original, originalStat, err := s.storage.openWorkingSource(op.target())
 	return err == nil && verifiedIdentity(ctx, original, originalStat, op.old, op.oldDevice, op.oldInode)
 }
 
@@ -277,7 +286,7 @@ func (s *state) abortReplacement(ctx context.Context, tx *sql.Tx, op preparedRep
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	s.storage.discardCreate(op.Revision, true)
+	s.storage.discardPreparedCreate(op.preparedCreate)
 	return status, nil
 }
 
@@ -286,14 +295,28 @@ func forgetReplacement(ctx context.Context, tx *sql.Tx, revision string) error {
 	return err
 }
 
-func finishReplacement(ctx context.Context, tx *sql.Tx, op preparedReplacement) error {
+func (s *state) finishReplacement(ctx context.Context, tx *sql.Tx, stage *os.File, op preparedReplacement) error {
 	if err := publishIndex(ctx, tx, op.actor, op.resource, op.relative, op.indexedRevision); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO file_owners VALUES(?,?,?) ON CONFLICT DO NOTHING", op.resource, op.relative, op.owner); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO trash_stage_cleanup VALUES(?,?,?)", op.Revision, op.old.Digest, op.old.Size); err != nil {
+	stageDevice, stageInode, err := directoryIdentity(stage)
+	if err != nil {
+		return err
+	}
+	globalDevice, _, err := directoryIdentity(s.storage.staging)
+	if err != nil {
+		return err
+	}
+	if stageDevice == globalDevice {
+		_, err = tx.ExecContext(ctx, "INSERT INTO trash_stage_cleanup VALUES(?,?,?)", op.Revision, op.old.Digest, op.old.Size)
+	} else {
+		_, err = tx.ExecContext(ctx, "INSERT INTO cross_move_cleanup VALUES(?,?,?,?,?,?,?,?)", op.Revision, op.resource,
+			op.old.Digest, op.old.Size, stageDevice, stageInode, op.oldDevice, op.oldInode)
+	}
+	if err != nil {
 		return err
 	}
 	return forgetReplacement(ctx, tx, op.Revision)
@@ -329,8 +352,13 @@ func (s *state) recoverReplacements(ctx context.Context) error {
 }
 
 func (s *state) recoverReplacement(ctx context.Context, op preparedReplacement) error {
-	exchanged := s.matchesReplacement(ctx, op, true)
-	if !exchanged && !s.matchesReplacement(ctx, op, false) {
+	stage, err := s.storage.openWriteStage(op.resource, op.device)
+	if err != nil {
+		return nil
+	}
+	defer stage.Close()
+	exchanged := s.matchesReplacement(ctx, stage, op, true)
+	if !exchanged && !s.matchesReplacement(ctx, stage, op, false) {
 		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -342,15 +370,15 @@ func (s *state) recoverReplacement(ctx context.Context, op preparedReplacement) 
 		_, err := s.abortReplacement(ctx, tx, op, http.StatusNoContent)
 		return err
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if err != nil {
 		return err
 	}
 	defer parent.Close()
-	if err := s.syncDelete(parent); err != nil {
+	if err := syncMoveParents(parent, stage); err != nil {
 		return err
 	}
-	if err := finishReplacement(ctx, tx, op); err != nil {
+	if err := s.finishReplacement(ctx, tx, stage, op); err != nil {
 		return err
 	}
 	return tx.Commit()

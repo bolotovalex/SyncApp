@@ -108,7 +108,7 @@ func (s *state) prepareDelete(ctx context.Context, token, match string, op *prep
 	op.item = item
 	op.revision = item.Revision
 	op.actor = user.ID
-	file, stat, err := s.storage.openSource(op.target())
+	file, stat, err := s.storage.openWorkingSource(op.target())
 	if err != nil {
 		return http.StatusConflict, nil
 	}
@@ -148,12 +148,17 @@ func (s *state) publishDelete(ctx context.Context, token string, op preparedDele
 		}
 		return status, tx.Commit()
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if err != nil {
 		return 0, err
 	}
 	defer parent.Close()
-	err = unix.Renameat2(int(parent.Fd()), path.Base(op.relative), int(s.storage.staging.Fd()), op.staged, unix.RENAME_NOREPLACE)
+	stage, err := s.storage.openWriteStage(op.resource, op.device)
+	if err != nil {
+		return 0, err
+	}
+	defer stage.Close()
+	err = unix.Renameat2(int(parent.Fd()), path.Base(op.relative), int(stage.Fd()), op.staged, unix.RENAME_NOREPLACE)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := forgetDelete(ctx, tx, op.staged); err != nil {
 			return 0, err
@@ -163,13 +168,13 @@ func (s *state) publishDelete(ctx context.Context, token string, op preparedDele
 	if err != nil {
 		return 0, err
 	}
-	if err := s.verifyStagedDelete(ctx, op); err != nil {
+	if err := s.verifyStagedDelete(ctx, stage, op); err != nil {
 		return 0, err
 	}
-	if err := s.syncDelete(parent); err != nil {
+	if err := syncMoveParents(parent, stage); err != nil {
 		return 0, err
 	}
-	if err := finishDelete(ctx, tx, op); err != nil {
+	if err := s.finishDelete(ctx, tx, stage, op); err != nil {
 		return 0, err
 	}
 	return http.StatusNoContent, tx.Commit()
@@ -192,8 +197,8 @@ func openStagedFile(root *os.File, name string) (*os.File, unix.Stat_t, error) {
 	return file, stat, err
 }
 
-func (s *state) verifyStagedDelete(ctx context.Context, op preparedDelete) error {
-	file, stat, err := openStagedFile(s.storage.staging, op.staged)
+func (s *state) verifyStagedDelete(ctx context.Context, stage *os.File, op preparedDelete) error {
+	file, stat, err := openStagedFile(stage, op.staged)
 	if err != nil {
 		return err
 	}
@@ -205,15 +210,24 @@ func (s *state) verifyStagedDelete(ctx context.Context, op preparedDelete) error
 	return verifyRetained(ctx, file, op.item)
 }
 
-func (s *state) syncDelete(parent *os.File) error {
-	if err := parent.Sync(); err != nil {
+func (s *state) finishDelete(ctx context.Context, tx *sql.Tx, stage *os.File, op preparedDelete) error {
+	stageDevice, stageInode, err := directoryIdentity(stage)
+	if err != nil {
 		return err
 	}
-	return s.storage.staging.Sync()
-}
-
-func finishDelete(ctx context.Context, tx *sql.Tx, op preparedDelete) error {
-	if err := commitTrash(ctx, tx, op.indexedPath, op.revision, op.actor, op.staged); err != nil {
+	globalDevice, _, err := directoryIdentity(s.storage.staging)
+	if err != nil {
+		return err
+	}
+	staged := op.staged
+	if stageDevice != globalDevice {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO cross_move_cleanup VALUES(?,?,?,?,?,?,?,?)", staged, op.resource,
+			op.item.Digest, op.item.Size, stageDevice, stageInode, op.device, op.inode); err != nil {
+			return err
+		}
+		staged = ""
+	}
+	if err := commitTrash(ctx, tx, op.indexedPath, op.revision, op.actor, staged); err != nil {
 		return err
 	}
 	return forgetDelete(ctx, tx, op.staged)
@@ -253,9 +267,14 @@ func (s *state) recoverDeletes(ctx context.Context) error {
 }
 
 func (s *state) recoverDelete(ctx context.Context, op preparedDelete) error {
-	err := s.verifyStagedDelete(ctx, op)
+	stage, err := s.storage.openWriteStage(op.resource, op.device)
+	if err != nil {
+		return nil
+	}
+	defer stage.Close()
+	err = s.verifyStagedDelete(ctx, stage, op)
 	if errors.Is(err, fs.ErrNotExist) {
-		file, stat, err := s.storage.openSource(op.target())
+		file, stat, err := s.storage.openWorkingSource(op.target())
 		if err != nil {
 			return nil
 		}
@@ -270,12 +289,12 @@ func (s *state) recoverDelete(ctx context.Context, op preparedDelete) error {
 	if err != nil {
 		return nil
 	}
-	parent, err := openDataDirectory(s.storage.data, path.Dir(op.target()))
+	parent, err := s.storage.openWorkingDirectory(path.Dir(op.target()))
 	if err != nil {
 		return nil
 	}
 	defer parent.Close()
-	if err := s.syncDelete(parent); err != nil {
+	if err := syncMoveParents(parent, stage); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -283,7 +302,7 @@ func (s *state) recoverDelete(ctx context.Context, op preparedDelete) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := finishDelete(ctx, tx, op); err != nil {
+	if err := s.finishDelete(ctx, tx, stage, op); err != nil {
 		return err
 	}
 	return tx.Commit()
