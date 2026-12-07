@@ -387,3 +387,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - A 410 journal response refreshes the snapshot and holds prior queued server mutations in the same transaction as the new checkpoint. Conflicting, expired or missing outcomes hold the affected path while unrelated operations can continue. A held operation retains its identity until explicitly discarded for replanning; it is never blindly reissued.
 - Thirty-six Windows tests passed and the real-server scenario was skipped. Replay coverage verifies that the hold survives reopening SQLite and that an ordinary pending download remains separate.
+
+### M4 isolated acceptance runner — 2026-12-07
+
+- Added a PowerShell runner that provisions a disposable loopback Docker server and distinct device sessions. TLS is verified against the exported fixture CA without modifying system trust. The fixture uses uniquely named containers and volumes.
+- The acceptance runner stopped before provisioning because Docker Engine was unavailable. Docker Desktop's normal restart timed out while stopping processes. All thirty-six Windows tests outside the real-server category passed.

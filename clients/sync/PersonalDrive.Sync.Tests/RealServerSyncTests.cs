@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace PersonalDrive.Sync.Tests;
@@ -19,17 +22,49 @@ public sealed class RealServerSyncTests
         var endpoint = Environment.GetEnvironmentVariable("PERSONAL_DRIVE_ACCEPTANCE_URL");
         var firstToken = Environment.GetEnvironmentVariable("PERSONAL_DRIVE_ACCEPTANCE_TOKEN_A");
         var secondToken = Environment.GetEnvironmentVariable("PERSONAL_DRIVE_ACCEPTANCE_TOKEN_B");
-        if (endpoint is null || firstToken is null || secondToken is null)
+        var administratorPassword = Environment.GetEnvironmentVariable("PERSONAL_DRIVE_ACCEPTANCE_PASSWORD");
+        if (endpoint is null || ((firstToken is null || secondToken is null) && administratorPassword is null))
         {
             Assert.Inconclusive("Set the acceptance URL and two device tokens for a disposable server.");
             return;
         }
         var server = new Uri(endpoint);
-        if (server.Scheme != Uri.UriSchemeHttps || !server.IsLoopback || firstToken == secondToken)
-            Assert.Fail("Acceptance requires a disposable HTTPS loopback server and distinct device sessions.");
+        if (server.Scheme != Uri.UriSchemeHttps || !server.IsLoopback)
+            Assert.Fail("Acceptance requires a disposable HTTPS loopback server.");
         const string resource = "acceptance";
         var remoteRoot = "run-" + Guid.NewGuid().ToString("N");
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        var authority = Environment.GetEnvironmentVariable("PERSONAL_DRIVE_ACCEPTANCE_CA");
+        using var certificate = authority is null ? null : X509Certificate2.CreateFromPem(File.ReadAllText(authority));
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        if (certificate is not null)
+        {
+            handler.ServerCertificateCustomValidationCallback = (_, peer, _, errors) =>
+            {
+                if (peer is null || (errors & ~SslPolicyErrors.RemoteCertificateChainErrors) != 0)
+                    return false;
+                using var chain = new X509Chain();
+                chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+                chain.ChainPolicy.CustomTrustStore.Add(certificate);
+                chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+                return chain.Build(peer);
+            };
+        }
+        using var http = new HttpClient(handler);
+        if (administratorPassword is not null)
+        {
+            firstToken = await Login("acceptance first");
+            secondToken = await Login("acceptance second");
+            using var grant = new HttpRequestMessage(HttpMethod.Put, new Uri(server, $"/api/v1/grants/{resource}"))
+            {
+                Content = JsonContent.Create(new { user_id = 1, permission = 3 }),
+            };
+            grant.Headers.Authorization = new AuthenticationHeaderValue("Bearer", firstToken);
+            using var granted = await http.SendAsync(grant);
+            Assert.AreEqual(HttpStatusCode.NoContent, granted.StatusCode);
+        }
+        Assert.IsNotNull(firstToken);
+        Assert.IsNotNull(secondToken);
+        Assert.AreNotEqual(firstToken, secondToken);
         using var create = new HttpRequestMessage(HttpMethod.Put, new Uri(server, $"/api/v1/storage-folders/{resource}/{remoteRoot}"));
         create.Headers.Authorization = new AuthenticationHeaderValue("Bearer", firstToken);
         create.Headers.Add("If-None-Match", "*");
@@ -77,5 +112,17 @@ public sealed class RealServerSyncTests
             Assert.AreEqual("two clients", await File.ReadAllTextAsync(Path.Combine(second.FullName, "new", "note")));
         }
         finally { temporary.Delete(recursive: true); }
+
+        async Task<string> Login(string device)
+        {
+            using var response = await http.PostAsJsonAsync(new Uri(server, "/api/v1/auth/login"),
+                new { username = "admin", password = administratorPassword, device });
+            Assert.AreEqual(HttpStatusCode.Created, response.StatusCode);
+            var session = await response.Content.ReadFromJsonAsync<Session>();
+            Assert.IsNotNull(session);
+            return session.Token;
+        }
     }
+
+    private sealed record Session(string Token);
 }
