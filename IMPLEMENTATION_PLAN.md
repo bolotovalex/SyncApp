@@ -412,3 +412,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Added bounded ZIP downloads for a selected folder revision. Archives preserve empty folders, reject unsafe member names, and verify BLAKE3 over the bytes included in the archive before sending it. The browser asks for the observed folder revision.
 - Linux-targeted Go vet and test binary compilation passed. Headless Chrome with a test HTTP handler verified the revision condition and conflict feedback. Docker Engine was unavailable for running the Linux archive integration test.
+
+### M5 devices and retention settings — 2026-12-07
+
+- Added device session listing and revocation, invitation creation and registration, and editing of version, trash and synchronization retention policies. The existing server authorization remains authoritative.
+- Headless Chrome with a test HTTP handler verified device revocation, policy loading and invitation display. JavaScript syntax checks passed.

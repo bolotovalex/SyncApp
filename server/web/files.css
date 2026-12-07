@@ -36,6 +36,7 @@ h1 { margin: .4rem 0 0; font-size: clamp(1.7rem, 3vw, 2.45rem); overflow-wrap: a
 .top-actions button:hover:enabled { background: #285466; }
 .login { width: min(28rem, calc(100% - 2rem)); margin: clamp(1.5rem, 8vh, 6rem) auto; padding: 2rem; background: white; border-radius: 1rem; box-shadow: 0 16px 48px #12334622; }
 .login form { display: grid; gap: 1rem; margin-top: 1.5rem; }
+.login-toggle { margin-top: 1rem; }
 label { display: grid; gap: .3rem; font-weight: 600; }
 input:not([type="file"]) { width: 100%; padding: .65rem; color: #172639; background: white; }
 .layout { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); min-height: calc(100vh - 4.25rem); }
@@ -72,6 +73,8 @@ tr:last-child td { border-bottom: 0; }
 .details li { padding: .65rem 0; border-top: 1px solid #d5e0e7; overflow-wrap: anywhere; }
 .file-search { display: flex; gap: .5rem; max-width: 35rem; margin-bottom: 1rem; }
 .file-search button { flex-shrink: 0; }
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .75rem; margin-top: .75rem; }
+.settings-grid form { display: grid; gap: .55rem; align-content: start; border: 1px solid #d5e0e7; border-radius: .55rem; padding: .75rem; }
 
 @media (max-width: 46rem) {
   .layout { grid-template-columns: 1fr; }

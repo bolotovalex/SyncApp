@@ -21,6 +21,11 @@ const languages = {
     noEntries: 'No entries.', preview: 'Preview',
     search: 'Search by name', searchResults: 'Search results', uploadFolder: 'Upload folder',
     partialUpload: 'Folder upload stopped. Files already uploaded remain in the destination.',
+    devices: 'Devices', settings: 'Settings', revoke: 'Revoke session', expires: 'Expires', unknownDevice: 'Unnamed device',
+    historyDays: 'Version history days', historyCount: 'Previous versions per file', trashDays: 'Trash retention days',
+    journalDays: 'Sync retention days', unlimited: 'Leave blank to keep trash indefinitely.',
+    invite: 'Create invitation', invitation: 'Invitation code', register: 'Register with invitation', registered: 'Account created. Sign in.',
+    saved: 'Saved.',
   },
   ru: {
     files: 'Файлы', signIn: 'Войти', signOut: 'Выйти', username: 'Имя пользователя', password: 'Пароль',
@@ -39,6 +44,11 @@ const languages = {
     noEntries: 'Нет записей.', preview: 'Просмотр',
     search: 'Поиск по имени', searchResults: 'Результаты поиска', uploadFolder: 'Загрузить папку',
     partialUpload: 'Загрузка папки остановлена. Уже загруженные файлы остались в папке назначения.',
+    devices: 'Устройства', settings: 'Настройки', revoke: 'Завершить сеанс', expires: 'Истекает', unknownDevice: 'Устройство без имени',
+    historyDays: 'Срок хранения версий, дни', historyCount: 'Предыдущих версий на файл', trashDays: 'Срок хранения корзины, дни',
+    journalDays: 'Срок хранения журнала, дни', unlimited: 'Оставьте поле пустым, чтобы хранить корзину бессрочно.',
+    invite: 'Создать приглашение', invitation: 'Код приглашения', register: 'Регистрация по приглашению', registered: 'Учётная запись создана. Войдите.',
+    saved: 'Сохранено.',
   },
 };
 
@@ -62,6 +72,8 @@ createApp({
     const next = ref('');
     const revision = ref('');
     const error = ref('');
+    const notice = ref('');
+    const registering = ref(false);
     const working = ref(false);
     const editor = ref(null);
     const panel = ref(null);
@@ -89,6 +101,7 @@ createApp({
       if (working.value) return;
       working.value = true;
       error.value = '';
+      notice.value = '';
       try { await action(); }
       catch (failure) { error.value = failure instanceof TypeError ? t('failed') : failure.message; }
       finally { working.value = false; }
@@ -115,6 +128,17 @@ createApp({
         }
       });
       form.reset();
+    }
+
+    async function register(event) {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      await act(async () => {
+        await request('/api/v1/auth/register', { method: 'POST',
+          ...json({ invitation: data.get('invitation'), password: data.get('password') }) });
+        registering.value = false;
+        notice.value = t('registered');
+      });
     }
 
     async function navigate(resource, parts) {
@@ -238,6 +262,46 @@ createApp({
       restore.value = null;
     }
 
+    async function openDevices() {
+      const entries = await (await request('/api/v1/auth/devices')).json();
+      panel.value = { title: t('devices'), devices: entries };
+      restore.value = null;
+    }
+
+    async function openSettings() {
+      const endpoints = ['/api/v1/storage-policy/history', '/api/v1/storage-policy/trash', '/api/v1/sync/policy'];
+      const [history, trash, sync] = await Promise.all(endpoints.map(async url => (await request(url)).json()));
+      panel.value = { title: t('settings'), policies: [
+        { url: endpoints[0], fields: [
+          ['historyDays', 'max_age_days', history.max_age_days, 0],
+          ['historyCount', 'max_previous_versions', history.max_previous_versions, 0],
+        ] },
+        { url: endpoints[1], fields: [['trashDays', 'max_age_days', trash.max_age_days, 0]], hint: t('unlimited') },
+        { url: endpoints[2], fields: [['journalDays', 'retention_days', sync.retention_days, 1, 3650]] },
+      ], invitation: '' };
+      restore.value = null;
+    }
+
+    function savePolicy(event, policy) {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      const body = Object.fromEntries(policy.fields.map(([, name]) => [name, data.get(name) === '' ? null : Number(data.get(name))]));
+      return act(async () => {
+        await request(policy.url, { method: 'PUT', ...json(body) });
+        await openSettings();
+        notice.value = t('saved');
+      });
+    }
+
+    function invite(event) {
+      event.preventDefault();
+      const username = new FormData(event.target).get('username');
+      return act(async () => {
+        const response = await request('/api/v1/auth/invitations', { method: 'POST', ...json({ username }) });
+        panel.value.invitation = (await response.json()).invitation;
+      });
+    }
+
     async function restoreEntry(event) {
       event.preventDefault();
       const target = new FormData(event.target).get('destination');
@@ -324,6 +388,7 @@ createApp({
     const button = (text, click, attrs = {}) => h('button', { type: 'button', disabled: working.value, onClick: click, ...attrs }, text);
     const field = (label, name, type, attrs) => h('label', [h('span', label), h('input', { name, type, ...attrs })]);
     const message = () => error.value ? h('p', { class: 'error', role: 'alert' }, error.value) : null;
+    const feedback = () => notice.value ? h('p', { role: 'status' }, notice.value) : null;
     const resourceLabel = resource => resource.id.startsWith('personal:') ? t('personal') : resource.id;
     const formatSize = value => new Intl.NumberFormat(language.value, { style: 'unit', unit: 'byte', notation: 'compact' }).format(value);
 
@@ -333,6 +398,8 @@ createApp({
           [h('span', { class: 'brand-icon', 'aria-hidden': 'true' }, '▰'), 'Personal Drive']),
         h('div', { class: 'top-actions' }, [
           account.value?.admin ? h('a', { href: '/?lang=' + language.value }, t('admin')) : null,
+          account.value ? button(t('devices'), () => act(openDevices)) : null,
+          account.value?.admin ? button(t('settings'), () => act(openSettings)) : null,
           button(language.value === 'ru' ? 'English' : 'Русский', () => {
             language.value = language.value === 'en' ? 'ru' : 'en';
             document.documentElement.lang = language.value;
@@ -346,14 +413,20 @@ createApp({
         ]),
       ]),
       !account.value ? h('main', { class: 'login' }, [
-        h('h1', t('signIn')),
-        message(),
-        h('form', { onSubmit: signIn }, [
+        h('h1', t(registering.value ? 'register' : 'signIn')),
+        message(), feedback(),
+        registering.value ? h('form', { onSubmit: register }, [
+          field(t('invitation'), 'invitation', 'text', { required: true }),
+          field(t('password'), 'password', 'password', { required: true, minlength: 12, autocomplete: 'new-password' }),
+          h('button', { type: 'submit', class: 'primary', disabled: working.value }, t('register')),
+        ]) : h('form', { onSubmit: signIn }, [
           field(t('username'), 'username', 'text', { required: true, autocomplete: 'username' }),
           field(t('password'), 'password', 'password', { required: true, autocomplete: 'current-password' }),
           field(t('otp'), 'code', 'text', { autocomplete: 'one-time-code' }),
           h('button', { class: 'primary', type: 'submit', disabled: working.value }, t(working.value ? 'loading' : 'signIn')),
         ]),
+        button(t(registering.value ? 'signIn' : 'register'), () => { registering.value = !registering.value; error.value = ''; },
+          { class: 'login-toggle' }),
       ]) : h('div', { class: 'layout' }, [
         h('aside', [
           h('nav', { 'aria-label': t('shared') }, resources.value.map(resource =>
@@ -387,10 +460,31 @@ createApp({
             h('input', { name: 'query', type: 'search', required: true, 'aria-label': t('search'), placeholder: t('search') }),
             h('button', { type: 'submit', disabled: working.value }, t('search')),
           ]),
-          message(),
+          message(), feedback(),
           panel.value ? h('section', { class: 'details', 'aria-label': panel.value.title }, [
             h('header', [h('h2', panel.value.title), button(t('close'), () => { panel.value = null; restore.value = null; })]),
             panel.value.preview != null ? h('pre', panel.value.preview) : null,
+            panel.value.devices ? h('ul', panel.value.devices.map(device => h('li', { key: device.id }, [
+              h('div', [h('strong', device.name || t('unknownDevice')),
+                h('div', { class: 'muted' }, t('expires') + ' · ' + new Intl.DateTimeFormat(language.value).format(device.expires * 1000))]),
+              button(t('revoke'), () => act(async () => {
+                await request('/api/v1/auth/devices/' + encode(device.id), { method: 'DELETE' });
+                await openDevices();
+              })),
+            ]))) : null,
+            panel.value.policies ? h('div', { class: 'settings-grid' }, [
+              ...panel.value.policies.map(policy => h('form', { key: policy.url, onSubmit: event => savePolicy(event, policy) }, [
+                ...policy.fields.map(([label, name, value, min, max]) =>
+                  field(t(label), name, 'number', { value: value ?? '', min, max, required: !policy.hint, step: 1 })),
+                policy.hint ? h('small', policy.hint) : null,
+                h('button', { type: 'submit', disabled: working.value }, t('save')),
+              ])),
+              h('form', { onSubmit: invite }, [
+                field(t('username'), 'username', 'text', { required: true, maxlength: 63 }),
+                h('button', { type: 'submit', disabled: working.value }, t('invite')),
+                panel.value.invitation ? field(t('invitation'), 'invitation', 'text', { readonly: true, value: panel.value.invitation }) : null,
+              ]),
+            ]) : null,
             panel.value.entries?.length === 0 ? h('p', t('noEntries')) : null,
             panel.value.entries?.length ? h('ul', panel.value.entries.map(entry => h('li', { key: entry.revision }, [
               h('div', [
