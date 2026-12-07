@@ -17,7 +17,8 @@ public static class SyncPlanner
 {
     public static SyncPlan Plan(SyncDirection direction, IReadOnlyList<LocalSyncEntry> local,
         IReadOnlyList<SnapshotEntry> remote, IReadOnlyList<FileBaseline> baselines,
-        IReadOnlyList<QueuedOperation> pending, bool caseSensitivePaths)
+        IReadOnlyList<QueuedOperation> pending, bool caseSensitivePaths, IReadOnlyList<string>? unavailable = null,
+        Func<string, bool>? excluded = null)
     {
         if (!Enum.IsDefined(direction))
             throw new ArgumentOutOfRangeException(nameof(direction));
@@ -34,12 +35,16 @@ public static class SyncPlanner
         var blocked = new HashSet<string>(comparer);
         var pendingPaths = pending.Select(operation => operation.Path).ToHashSet(comparer);
         var pendingParents = Parents(pendingPaths, comparer);
+        var unavailablePaths = (unavailable ?? []).ToHashSet(comparer);
+        if (excluded is not null)
+            unavailablePaths.UnionWith(paths.Where(excluded));
+        var unavailableParents = Parents(unavailablePaths, comparer);
         var localParents = Parents(localByPath.Select(group => group.Key), comparer);
         var remoteParents = Parents(remoteByPath.Select(group => group.Key), comparer);
         foreach (var path in paths)
         {
-            if (HasAncestor(path, blocked) || HasAncestor(path, pendingPaths) ||
-                pendingParents.Contains(path))
+            if (HasAncestor(path, blocked) || HasAncestor(path, pendingPaths) || pendingParents.Contains(path) ||
+                HasAncestor(path, unavailablePaths) || unavailableParents.Contains(path))
                 continue;
 
             var left = localByPath[path].FirstOrDefault();

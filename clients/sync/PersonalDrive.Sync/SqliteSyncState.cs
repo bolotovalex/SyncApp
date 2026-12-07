@@ -46,8 +46,17 @@ public sealed class SqliteSyncState
                     PRAGMA user_version=1;
                     """))
                     schema.ExecuteNonQuery();
-                break;
+                goto case 1;
             case 1:
+                using (var schema = Command(connection, transaction, """
+                    ALTER TABLE jobs ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE jobs ADD COLUMN interval_occurrence INTEGER;
+                    ALTER TABLE jobs ADD COLUMN daily_occurrence INTEGER;
+                    PRAGMA user_version=2;
+                    """))
+                    schema.ExecuteNonQuery();
+                break;
+            case 2:
                 break;
             default:
                 throw new InvalidOperationException("Unsupported synchronization database version.");
@@ -83,6 +92,40 @@ public sealed class SqliteSyncState
         if (!reader.Read())
             throw new InvalidOperationException("The synchronization job has not been registered.");
         return new(reader.GetInt64(0), OptionalString(reader, 1));
+    }
+
+    public ScheduleProgress ReadScheduleProgress(Guid jobId)
+    {
+        using var connection = Open();
+        using var command = Command(connection, null,
+            "SELECT paused, interval_occurrence, daily_occurrence FROM jobs WHERE id=$job", ("$job", Key(jobId)));
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+            throw new InvalidOperationException("The synchronization job has not been registered.");
+        return new(reader.GetBoolean(0),
+            reader.IsDBNull(1) ? null : new DateTimeOffset(reader.GetInt64(1), TimeSpan.Zero),
+            reader.IsDBNull(2) ? null : DateOnly.FromDayNumber(reader.GetInt32(2)));
+    }
+
+    public void SetPaused(Guid jobId, bool paused)
+    {
+        using var connection = Open();
+        using var command = Command(connection, null,
+            "UPDATE jobs SET paused=$paused WHERE id=$job", ("$job", Key(jobId)), ("$paused", paused));
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("The synchronization job has not been registered.");
+    }
+
+    internal void CompleteScheduleOccurrence(Guid jobId, DateTimeOffset? interval, DateOnly? daily)
+    {
+        using var connection = Open();
+        using var command = Command(connection, null, """
+            UPDATE jobs SET
+                interval_occurrence=MAX(COALESCE(interval_occurrence, $interval), COALESCE($interval, interval_occurrence)),
+                daily_occurrence=MAX(COALESCE(daily_occurrence, $daily), COALESCE($daily, daily_occurrence))
+            WHERE id=$job
+            """, ("$job", Key(jobId)), ("$interval", interval?.UtcTicks), ("$daily", daily?.DayNumber));
+        command.ExecuteNonQuery();
     }
 
     public IReadOnlyList<QueuedOperation> ReadQueue(Guid jobId, int limit = 100)

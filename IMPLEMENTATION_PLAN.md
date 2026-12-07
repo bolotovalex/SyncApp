@@ -313,3 +313,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Added a planner that compares complete local and server observations with synchronized baselines. It applies the four directions, carries expected revisions and local fingerprints into queued work, and separates conflicts from unrelated operations. Existing queued work suppresses replacement planning for overlapping paths. Directory deletion remains conservative when descendants are present.
 - Added atomic persistence of converged baselines with the journal cursor and queued operations. All fourteen Windows tests passed, including direction-specific deletion, case collisions, concurrent edits, queue ordering and SQLite reopen.
+
+### M4 scheduling and local scan — 2026-12-07
+
+- Added persistent pause and schedule progress, with interval and daily catch-up anchored to the latest due occurrence. Daily runs occur once per local date. A skipped clock time moves to the first valid minute and an ambiguous time uses its earlier instant. Local and server hints cannot trigger scheduled or manual jobs.
+- Added BLAKE3 scanning and a planning pass that prepares the queue from a consistent M3 snapshot. Excluded and unavailable paths protect their subtrees and ancestors against inferred deletion.
+- All seventeen Windows tests passed. Queue execution, native root identity, end-to-end two-client tests and interactive conflict resolution remain open.
