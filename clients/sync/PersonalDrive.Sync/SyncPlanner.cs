@@ -1,0 +1,135 @@
+namespace PersonalDrive.Sync;
+
+public enum SyncDirection { TwoWay, UploadOnly, DownloadOnly, Backup }
+
+public enum SyncConflictKind { ConcurrentChange, PathCollision, EntryTypeChanged, NonEmptyDirectory }
+
+public sealed record LocalSyncEntry(string Path, bool Directory, string Fingerprint);
+
+public sealed record SyncConflict(string Path, SyncConflictKind Kind, LocalSyncEntry? Local, SnapshotEntry? Remote);
+
+public sealed record SyncPlan(
+    IReadOnlyList<QueuedOperation> Operations,
+    IReadOnlyList<FileBaseline> Converged,
+    IReadOnlyList<SyncConflict> Conflicts);
+
+public static class SyncPlanner
+{
+    public static SyncPlan Plan(SyncDirection direction, IReadOnlyList<LocalSyncEntry> local,
+        IReadOnlyList<SnapshotEntry> remote, IReadOnlyList<FileBaseline> baselines,
+        IReadOnlyList<QueuedOperation> pending, bool caseSensitivePaths)
+    {
+        if (!Enum.IsDefined(direction))
+            throw new ArgumentOutOfRangeException(nameof(direction));
+        var comparer = caseSensitivePaths ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        var localByPath = local.ToLookup(entry => entry.Path, comparer);
+        var remoteByPath = remote.ToLookup(entry => entry.Path, comparer);
+        var priorByPath = baselines.ToLookup(entry => entry.Path, comparer);
+        var paths = local.Select(entry => entry.Path).Concat(remote.Select(entry => entry.Path))
+            .Concat(baselines.Select(entry => entry.Path)).Distinct(comparer)
+            .OrderBy(path => path.Count(character => character == '/')).ThenBy(path => path, StringComparer.Ordinal);
+        var operations = new List<QueuedOperation>();
+        var converged = new List<FileBaseline>();
+        var conflicts = new List<SyncConflict>();
+        var blocked = new HashSet<string>(comparer);
+        var pendingPaths = pending.Select(operation => operation.Path).ToHashSet(comparer);
+        var pendingParents = Parents(pendingPaths, comparer);
+        var localParents = Parents(localByPath.Select(group => group.Key), comparer);
+        var remoteParents = Parents(remoteByPath.Select(group => group.Key), comparer);
+        foreach (var path in paths)
+        {
+            if (HasAncestor(path, blocked) || HasAncestor(path, pendingPaths) ||
+                pendingParents.Contains(path))
+                continue;
+
+            var left = localByPath[path].FirstOrDefault();
+            var right = remoteByPath[path].FirstOrDefault();
+            var prior = priorByPath[path].FirstOrDefault();
+            var spellings = localByPath[path].Select(entry => entry.Path).Concat(remoteByPath[path].Select(entry => entry.Path))
+                .Concat(priorByPath[path].Select(entry => entry.Path));
+            if (localByPath[path].Count() > 1 || remoteByPath[path].Count() > 1 ||
+                spellings.Distinct(StringComparer.Ordinal).Skip(1).Any())
+            {
+                conflicts.Add(new(path, SyncConflictKind.PathCollision, left, right));
+                blocked.Add(path);
+                continue;
+            }
+
+            if (left is not null && right is not null && left.Directory != right.Directory)
+            {
+                conflicts.Add(new(path, SyncConflictKind.EntryTypeChanged, left, right));
+                blocked.Add(path);
+                continue;
+            }
+            if (SameContents(left, right))
+            {
+                var baseline = new FileBaseline(path, left?.Fingerprint, right?.Revision);
+                if (prior != baseline)
+                    converged.Add(baseline);
+                continue;
+            }
+
+            var localChanged = left?.Fingerprint != prior?.LocalFingerprint;
+            var remoteChanged = right?.Revision != prior?.RemoteRevision;
+            var send = localChanged && direction != SyncDirection.DownloadOnly &&
+                (left is not null || direction != SyncDirection.Backup);
+            var receive = remoteChanged && direction is SyncDirection.TwoWay or SyncDirection.DownloadOnly;
+            if (!send && !receive)
+                continue;
+            if (localChanged && remoteChanged)
+            {
+                conflicts.Add(new(path, SyncConflictKind.ConcurrentChange, left, right));
+                blocked.Add(path);
+                continue;
+            }
+            var deletion = send ? left is null : right is null;
+            if (deletion && (send ? right?.Directory : left?.Directory) == true &&
+                (send ? remoteParents : localParents).Contains(path))
+            {
+                conflicts.Add(new(path, SyncConflictKind.NonEmptyDirectory, left, right));
+                blocked.Add(path);
+                continue;
+            }
+
+            var kind = send
+                ? left is null ? SyncOperationKind.DeleteRemote : left.Directory ? SyncOperationKind.CreateRemoteDirectory : SyncOperationKind.Upload
+                : right is null ? SyncOperationKind.DeleteLocal : right.Directory ? SyncOperationKind.CreateLocalDirectory : SyncOperationKind.Download;
+            operations.Add(new(Guid.NewGuid(), kind, path, right?.Revision, left?.Fingerprint));
+        }
+        return new(operations, converged, conflicts);
+    }
+
+    private static bool SameContents(LocalSyncEntry? local, SnapshotEntry? remote)
+    {
+        if (local is null || remote is null)
+            return local is null && remote is null;
+        return local.Directory || string.Equals(local.Fingerprint, remote.Digest, StringComparison.Ordinal);
+    }
+
+    private static bool HasAncestor(string path, HashSet<string> candidates)
+    {
+        for (var current = path; ;)
+        {
+            if (candidates.Contains(current))
+                return true;
+            var separator = current.LastIndexOf('/');
+            if (separator < 0)
+                return false;
+            current = current[..separator];
+        }
+    }
+
+    private static HashSet<string> Parents(IEnumerable<string> paths, StringComparer comparer)
+    {
+        var parents = new HashSet<string>(comparer);
+        foreach (var path in paths)
+        {
+            for (var separator = path.LastIndexOf('/'); separator > 0; separator = path.LastIndexOf('/', separator - 1))
+            {
+                if (!parents.Add(path[..separator]))
+                    break;
+            }
+        }
+        return parents;
+    }
+}

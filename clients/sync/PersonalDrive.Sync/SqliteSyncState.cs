@@ -115,7 +115,7 @@ public sealed class SqliteSyncState
     }
 
     public bool TryQueueBatch(Guid jobId, JobCheckpoint expected, string? cursor,
-        IReadOnlyList<QueuedOperation> operations)
+        IReadOnlyList<QueuedOperation> operations, IReadOnlyList<FileBaseline>? converged = null)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
@@ -144,6 +144,11 @@ public sealed class SqliteSyncState
             if (insert.ExecuteNonQuery() != 1)
                 throw new InvalidOperationException("The operation identifier is already in use for different work.");
         }
+        if (converged is not null)
+        {
+            foreach (var baseline in converged)
+                WriteBaseline(connection, transaction, jobId, baseline);
+        }
         transaction.Commit();
         return true;
     }
@@ -162,17 +167,25 @@ public sealed class SqliteSyncState
         if (remove.ExecuteNonQuery() != 1)
             return false;
 
+        WriteBaseline(connection, transaction, jobId, baseline);
+        using var update = Command(connection, transaction,
+            "UPDATE jobs SET generation=generation+1 WHERE id=$job", ("$job", Key(jobId)));
+        update.ExecuteNonQuery();
+        transaction.Commit();
+        return true;
+    }
+
+    private static void WriteBaseline(SqliteConnection connection, SqliteTransaction transaction, Guid jobId, FileBaseline baseline)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseline.Path);
         using var update = Command(connection, transaction, """
             INSERT INTO baselines(job_id, path, local_fingerprint, remote_revision)
                 VALUES ($job, $path, $fingerprint, $revision)
             ON CONFLICT(job_id, path) DO UPDATE SET
                 local_fingerprint=excluded.local_fingerprint, remote_revision=excluded.remote_revision;
-            UPDATE jobs SET generation=generation+1 WHERE id=$job;
             """, ("$job", Key(jobId)), ("$path", baseline.Path), ("$fingerprint", baseline.LocalFingerprint),
             ("$revision", baseline.RemoteRevision));
         update.ExecuteNonQuery();
-        transaction.Commit();
-        return true;
     }
 
     private SqliteConnection Open()

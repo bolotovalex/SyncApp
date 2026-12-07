@@ -308,3 +308,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Started the WinUI-independent .NET 10 library and MSTest suite. Added SQLite WAL storage for folder-pair identity, journal checkpoints, queued operations and synchronized baselines. Cursor changes and queued work commit together. Operation completion updates its baseline in the same transaction, and stale planners cannot overwrite a newer checkpoint.
 - Added the M3 HTTPS snapshot and journal client with explicit snapshot recovery for stale or expired cursors. The test suite checks reopen and restart persistence, rollback, queue ordering, job isolation, wire parsing, and cursor or permission errors.
 - M4 remains in progress. Transfer execution, local filesystem scanning and reconciliation, job scheduling, root validation, and conflict resolution remain pending.
+
+### M4 synchronization planning — 2026-12-07
+
+- Added a planner that compares complete local and server observations with synchronized baselines. It applies the four directions, carries expected revisions and local fingerprints into queued work, and separates conflicts from unrelated operations. Existing queued work suppresses replacement planning for overlapping paths. Directory deletion remains conservative when descendants are present.
+- Added atomic persistence of converged baselines with the journal cursor and queued operations. All fourteen Windows tests passed, including direction-specific deletion, case collisions, concurrent edits, queue ordering and SQLite reopen.

@@ -44,11 +44,14 @@ public sealed class SqliteSyncStateTests
         Assert.IsFalse(second.TryQueueBatch(job.Id, prior, "stale", [extra]));
 
         var current = state.ReadCheckpoint(job.Id);
+        var baseline = new FileBaseline("equal", "hash", "rev-2");
         Assert.ThrowsExactly<InvalidOperationException>(() =>
-            second.TryQueueBatch(job.Id, current, "two", [extra, first with { Path = "different" }]));
+            second.TryQueueBatch(job.Id, current, "two", [extra, first with { Path = "different" }], [baseline]));
         Assert.AreEqual(current, state.ReadCheckpoint(job.Id));
         CollectionAssert.AreEqual(new[] { first }, state.ReadQueue(job.Id).ToArray());
-        Assert.IsTrue(second.TryQueueBatch(job.Id, current, "two", [first, extra]));
+        Assert.HasCount(0, state.ReadBaselines(job.Id));
+        Assert.IsTrue(second.TryQueueBatch(job.Id, current, "two", [first, extra], [baseline]));
+        Assert.AreEqual(baseline, fixture.Open().ReadBaselines(job.Id).Single());
         CollectionAssert.AreEqual(new[] { first, extra }, state.ReadQueue(job.Id).ToArray());
     }
 

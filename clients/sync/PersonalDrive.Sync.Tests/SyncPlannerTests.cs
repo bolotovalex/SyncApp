@@ -1,0 +1,50 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace PersonalDrive.Sync.Tests;
+
+[TestClass]
+public sealed class SyncPlannerTests
+{
+    [TestMethod]
+    [DataRow(SyncDirection.TwoWay, true, true)]
+    [DataRow(SyncDirection.UploadOnly, true, false)]
+    [DataRow(SyncDirection.DownloadOnly, false, true)]
+    [DataRow(SyncDirection.Backup, false, false)]
+    public void DeletionsFollowDirection(SyncDirection direction, bool deleteRemote, bool deleteLocal)
+    {
+        var plan = SyncPlanner.Plan(direction, [new("deleted-remotely", false, "baseline")],
+            [File("deleted-locally", "r1", "baseline"), File("remote-only", "r1", "new")],
+            [new("deleted-remotely", "baseline", "r1"), new("deleted-locally", "baseline", "r1")], [], true);
+        Assert.AreEqual(deleteRemote, plan.Operations.Any(operation => operation.Kind == SyncOperationKind.DeleteRemote));
+        Assert.AreEqual(deleteLocal, plan.Operations.Any(operation => operation.Kind == SyncOperationKind.DeleteLocal));
+        Assert.AreEqual(deleteLocal, plan.Operations.Any(operation => operation.Kind == SyncOperationKind.Download));
+        Assert.HasCount(0, plan.Conflicts);
+    }
+
+    [TestMethod]
+    public void ConflictsBlockDescendantsWhileUnrelatedWorkContinues()
+    {
+        var plan = SyncPlanner.Plan(SyncDirection.TwoWay,
+            [new("a", true, "directory"), new("conflict", false, "local"), new("pending", false, "changed"), new("upload", false, "local")],
+            [new("A", "dir-rev", true, null, null), File("A/child", "r1", "remote"),
+                File("conflict", "r2", "remote"), File("unchanged", "r1", "same")],
+            [new("conflict", "before", "r1")],
+            [new(Guid.NewGuid(), SyncOperationKind.Upload, "pending", null, "previous")], false);
+        CollectionAssert.AreEquivalent(new[] { SyncConflictKind.PathCollision, SyncConflictKind.ConcurrentChange },
+            plan.Conflicts.Select(conflict => conflict.Kind).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "unchanged", "upload" }, plan.Operations.Select(operation => operation.Path).ToArray());
+    }
+
+    [TestMethod]
+    public void EqualFilesConvergeAndDeletesDoNotRemoveUnseenRemoteChildren()
+    {
+        var plan = SyncPlanner.Plan(SyncDirection.UploadOnly, [new("equal", false, "same")],
+            [File("equal", "r2", "same"), new("folder", "r1", true, null, null), File("folder/new", "r2", "new")],
+            [new("folder", "directory", "r1")], [], true);
+        Assert.AreEqual(new FileBaseline("equal", "same", "r2"), plan.Converged.Single());
+        Assert.AreEqual(SyncConflictKind.NonEmptyDirectory, plan.Conflicts.Single().Kind);
+        Assert.HasCount(0, plan.Operations);
+    }
+
+    private static SnapshotEntry File(string path, string revision, string digest) => new(path, revision, false, digest, 1);
+}
