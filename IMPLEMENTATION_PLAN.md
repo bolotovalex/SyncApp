@@ -382,3 +382,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Connected on-change jobs to local notifications and authenticated WSS hints, with debounce, bounded coalescing, reconnect delays and periodic reconciliation. Scheduled jobs receive timer signals only; manual jobs do not start a monitor. Notifications carry no state and the runner still replays durable journal data.
 - Thirty-six Windows tests passed and the real-server scenario was skipped. Docker Desktop remained in starting state; its VM API proxy reported timeouts on docker.raw.sock.
+
+### M4 expiring cursor and queue reconciliation — 2026-12-07
+
+- A 410 journal response refreshes the snapshot and holds prior queued server mutations in the same transaction as the new checkpoint. Conflicting, expired or missing outcomes hold the affected path while unrelated operations can continue. A held operation retains its identity until explicitly discarded for replanning; it is never blindly reissued.
+- Thirty-six Windows tests passed and the real-server scenario was skipped. Replay coverage verifies that the hold survives reopening SQLite and that an ordinary pending download remains separate.

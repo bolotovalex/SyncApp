@@ -27,7 +27,7 @@ public sealed class SyncQueueRunnerTests
             {
                 attempted.Add(operation.Id);
                 if (failure && operation == parent)
-                    throw new SyncReadException(HttpStatusCode.Conflict);
+                    throw new SyncReadException(HttpStatusCode.ServiceUnavailable);
                 return new(operation.Path, operation.LocalFingerprint, "revision");
             });
             var first = await new SyncQueueRunner(state, validator, executor).RunAsync(job, false);

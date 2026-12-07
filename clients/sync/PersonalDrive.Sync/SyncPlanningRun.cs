@@ -11,10 +11,10 @@ public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient ser
         var checkpoint = state.ReadCheckpoint(job.Id);
         var local = await scanner.ScanAsync(job.LocalRoot, IsExcluded, cancellationToken).ConfigureAwait(false);
         var known = state.ReadRemoteCache(job.Id, checkpoint);
-        var observed = known is not null && checkpoint.JournalCursor is { } saved
+        var replay = known is not null && checkpoint.JournalCursor is { } saved
             ? await ReplayAsync(job.Resource, known, saved, cancellationToken).ConfigureAwait(false)
-            : null;
-        var view = observed ?? await ReadSnapshotAsync(job.Resource, cancellationToken).ConfigureAwait(false);
+            : (View: null, Expired: false);
+        var view = replay.View ?? await ReadSnapshotAsync(job.Resource, cancellationToken).ConfigureAwait(false);
         var remote = RelativeEntries(job, view.Entries);
         var pending = state.ReadQueue(job.Id, int.MaxValue);
         var baselines = state.ReadBaselines(job.Id);
@@ -37,7 +37,12 @@ public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient ser
         }
         cancellationToken.ThrowIfCancellationRequested();
         state.RegisterValidatedJob(job, roots);
-        return state.TrySavePlanningBatch(job.Id, checkpoint, view.Cursor, plan.Operations, plan.Converged, view.Entries, plan.Conflicts)
+        var review = replay.Expired
+            ? pending.Where(operation => operation.Kind is SyncOperationKind.Upload or SyncOperationKind.DeleteRemote or
+                SyncOperationKind.CreateRemoteDirectory or SyncOperationKind.DeleteRemoteDirectory or
+                SyncOperationKind.MoveRemote or SyncOperationKind.MoveRemoteDirectory).Select(operation => operation.Id).ToArray()
+            : null;
+        return state.TrySavePlanningBatch(job.Id, checkpoint, view.Cursor, plan.Operations, plan.Converged, view.Entries, plan.Conflicts, review)
             ? plan : null;
     }
 
@@ -56,7 +61,7 @@ public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient ser
         return new(remote, page.JournalCursor!);
     }
 
-    private async Task<RemoteView?> ReplayAsync(string resource, IReadOnlyList<SnapshotEntry> known, string cursor,
+    private async Task<(RemoteView? View, bool Expired)> ReplayAsync(string resource, IReadOnlyList<SnapshotEntry> known, string cursor,
         CancellationToken token)
     {
         var remote = known.ToDictionary(entry => entry.Path, StringComparer.Ordinal);
@@ -73,7 +78,7 @@ public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient ser
                     else
                     {
                         if (!entry.Directory && entry.Digest is null)
-                            return null;
+                            return (null, false);
                         remote[entry.Path] = new(entry.Path, entry.Revision, entry.Directory, entry.Digest, entry.Size);
                     }
                     for (var separator = entry.Path.LastIndexOf('/'); separator > 0; separator = entry.Path.LastIndexOf('/', separator - 1))
@@ -88,9 +93,9 @@ public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient ser
         }
         catch (SyncReadException error) when (error.RequiresNewSnapshot)
         {
-            return null;
+            return (null, error.StatusCode == System.Net.HttpStatusCode.Gone);
         }
-        return new(remote.Values.ToArray(), cursor);
+        return (new(remote.Values.ToArray(), cursor), false);
     }
 
     private static IReadOnlyList<SnapshotEntry> RelativeEntries(JobIdentity job, IReadOnlyList<SnapshotEntry> remote)

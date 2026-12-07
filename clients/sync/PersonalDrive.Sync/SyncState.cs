@@ -31,9 +31,12 @@ public sealed record QueuedOperation(
     string? RemoteRevision,
     string? LocalFingerprint,
     string? DestinationPath = null,
-    string? TreeManifest = null)
+    string? TreeManifest = null,
+    bool NeedsReview = false)
 {
     public string IdempotencyKey => Id.ToString("N");
 }
 
 public sealed record FileBaseline(string Path, string? LocalFingerprint, string? RemoteRevision);
+
+public sealed class SyncReconciliationRequiredException(string message) : IOException(message);

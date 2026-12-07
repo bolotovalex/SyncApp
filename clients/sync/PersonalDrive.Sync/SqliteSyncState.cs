@@ -98,8 +98,15 @@ public sealed class SqliteSyncState
                     PRAGMA user_version=7;
                     """))
                     schema.ExecuteNonQuery();
-                break;
+                goto case 7;
             case 7:
+                using (var schema = Command(connection, transaction, """
+                    ALTER TABLE operation_queue ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0;
+                    PRAGMA user_version=8;
+                    """))
+                    schema.ExecuteNonQuery();
+                break;
+            case 8:
                 break;
             default:
                 throw new InvalidOperationException("Unsupported synchronization database version.");
@@ -199,14 +206,15 @@ public sealed class SqliteSyncState
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         using var connection = Open();
         using var command = Command(connection, null, """
-            SELECT operation_id, kind, path, remote_revision, local_fingerprint, destination_path, tree_manifest
+            SELECT operation_id, kind, path, remote_revision, local_fingerprint, destination_path, tree_manifest, needs_review
                 FROM operation_queue WHERE job_id=$job ORDER BY position LIMIT $limit
             """, ("$job", Key(jobId)), ("$limit", limit));
         using var reader = command.ExecuteReader();
         var result = new List<QueuedOperation>();
         while (reader.Read())
             result.Add(new(Guid.ParseExact(reader.GetString(0), "N"), (SyncOperationKind)reader.GetInt32(1),
-                reader.GetString(2), OptionalString(reader, 3), OptionalString(reader, 4), OptionalString(reader, 5), OptionalString(reader, 6)));
+                reader.GetString(2), OptionalString(reader, 3), OptionalString(reader, 4), OptionalString(reader, 5), OptionalString(reader, 6),
+                reader.GetBoolean(7)));
         return result;
     }
 
@@ -229,7 +237,8 @@ public sealed class SqliteSyncState
 
     internal bool TrySavePlanningBatch(Guid jobId, JobCheckpoint expected, string? cursor,
         IReadOnlyList<QueuedOperation> operations, IReadOnlyList<FileBaseline>? converged,
-        IReadOnlyList<SnapshotEntry>? remote, IReadOnlyList<SyncConflict>? conflicts)
+        IReadOnlyList<SnapshotEntry>? remote, IReadOnlyList<SyncConflict>? conflicts,
+        IReadOnlyList<Guid>? review = null)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
@@ -241,6 +250,17 @@ public sealed class SqliteSyncState
             ("$cursor", cursor), ("$remote", remote is not null));
         if (advance.ExecuteNonQuery() != 1)
             return false;
+
+        if (review is not null)
+        {
+            foreach (var id in review)
+            {
+                using var hold = Command(connection, transaction, """
+                    UPDATE operation_queue SET needs_review=1 WHERE job_id=$job AND operation_id=$operation
+                    """, ("$job", Key(jobId)), ("$operation", Key(id)));
+                hold.ExecuteNonQuery();
+            }
+        }
 
         foreach (var operation in operations)
         {
@@ -295,6 +315,38 @@ public sealed class SqliteSyncState
         while (reader.Read())
             result.Add(System.Text.Json.JsonSerializer.Deserialize<SyncConflict>(reader.GetString(0))!);
         return result;
+    }
+
+    public bool TryDiscardHeldOperation(Guid jobId, Guid operationId)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using var remove = Command(connection, transaction, """
+            DELETE FROM operation_queue WHERE job_id=$job AND operation_id=$operation AND needs_review=1
+            """, ("$job", Key(jobId)), ("$operation", Key(operationId)));
+        if (remove.ExecuteNonQuery() != 1)
+            return false;
+        using var update = Command(connection, transaction,
+            "UPDATE jobs SET generation=generation+1 WHERE id=$job", ("$job", Key(jobId)));
+        update.ExecuteNonQuery();
+        transaction.Commit();
+        return true;
+    }
+
+    internal void HoldOperation(Guid jobId, Guid operationId)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using var hold = Command(connection, transaction, """
+            UPDATE operation_queue SET needs_review=1 WHERE job_id=$job AND operation_id=$operation AND needs_review=0
+            """, ("$job", Key(jobId)), ("$operation", Key(operationId)));
+        if (hold.ExecuteNonQuery() != 0)
+        {
+            using var update = Command(connection, transaction,
+                "UPDATE jobs SET generation=generation+1 WHERE id=$job", ("$job", Key(jobId)));
+            update.ExecuteNonQuery();
+        }
+        transaction.Commit();
     }
 
     public bool TryResolveConflict(Guid jobId, SyncConflict conflict, ConflictChoice choice)

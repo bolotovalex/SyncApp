@@ -26,6 +26,11 @@ public sealed class SyncQueueRunner(SqliteSyncState state, SyncRootValidator roo
             if (deferred.Any(item => Paths(item.Operation).Any(left =>
                 Paths(operation).Any(right => Overlaps(left, right, comparison)))))
                 continue;
+            if (operation.NeedsReview)
+            {
+                deferred.Add(new(operation, new SyncReconciliationRequiredException("The recorded operation requires reconciliation before it can be repeated.")));
+                continue;
+            }
             var boundJob = job with { ExpectedLocalIdentity = state.RegisterValidatedJob(job, roots) };
             FileBaseline baseline;
             try
@@ -34,6 +39,9 @@ public sealed class SyncQueueRunner(SqliteSyncState state, SyncRootValidator roo
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException)
             {
+                if (error is SyncReadException { StatusCode: System.Net.HttpStatusCode.Conflict or
+                    System.Net.HttpStatusCode.Gone or System.Net.HttpStatusCode.NotFound })
+                    state.HoldOperation(job.Id, operation.Id);
                 deferred.Add(new(operation, error));
                 if (error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden })
                     break;

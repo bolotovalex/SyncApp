@@ -68,10 +68,16 @@ public sealed class SyncPlanningRunTests
             var queued = change!.Operations.Single();
             Assert.AreEqual("r1", queued.RemoteRevision);
             Assert.AreEqual("replayed", state.ReadCheckpoint(job.Id).JournalCursor);
+            var oldUpload = new QueuedOperation(Guid.NewGuid(), SyncOperationKind.Upload, "local-file", null, digest);
+            Assert.IsTrue(state.TryQueueBatch(job.Id, state.ReadCheckpoint(job.Id), "replayed", [oldUpload]));
             var refreshed = await resumed.PrepareAsync(job, SyncDirection.TwoWay, true, Excluded);
             Assert.HasCount(0, refreshed!.Operations);
-            Assert.AreEqual(queued, state.ReadQueue(job.Id).Single());
+            state = new(db);
+            CollectionAssert.AreEqual(new[] { queued, oldUpload with { NeedsReview = true } }, state.ReadQueue(job.Id).ToArray());
             Assert.AreEqual("renewed", state.ReadCheckpoint(job.Id).JournalCursor);
+            Assert.IsFalse(state.TryDiscardHeldOperation(job.Id, queued.Id));
+            Assert.IsTrue(state.TryDiscardHeldOperation(job.Id, oldUpload.Id));
+            Assert.AreEqual(queued, state.ReadQueue(job.Id).Single());
         }
         finally { root.Delete(recursive: true); }
     }
