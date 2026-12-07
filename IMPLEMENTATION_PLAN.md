@@ -423,3 +423,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Added public file and folder links with random bearer tokens stored as digests, optional passwords and expiry, anonymous downloads, and creator revocation. Links require manage access when issued and while used. A file revision or folder subtree change makes its existing link unavailable. Passwords are submitted in the request body and checked under a separate rate limiter.
 - Added browser link creation, listing and revocation, and an isolated anonymous download form. Chrome with a test HTTP handler verified revision-checked creation and credential-free access from the share page. Linux-targeted Go vet and test binary compilation passed.
 - Fixed the C# upload and move outcome contract to read the server's blake3 field. Thirty-six Windows tests passed and the real-server scenario was skipped.
+
+### M5 media previews — 2026-12-07
+
+- Added bounded, revision-specific previews for raster images and supported video formats, plus sandboxed PDF viewing where the browser supports it. Temporary object URLs are revoked when preview panels close or change.
+- JavaScript syntax checks passed. Headless Chrome rendered a protected PNG from a test HTTP handler under the blob-only media policy. Video and PDF rendering on a real server remain unverified.

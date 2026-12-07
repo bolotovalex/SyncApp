@@ -1,7 +1,7 @@
 /* global Vue */
 'use strict';
 
-const { createApp, h, ref } = Vue;
+const { createApp, h, ref, watch } = Vue;
 
 const languages = {
   en: {
@@ -130,6 +130,9 @@ if (location.pathname.startsWith('/share/')) {
     const working = ref(false);
     const editor = ref(null);
     const panel = ref(null);
+    watch(panel, (current, previous) => {
+      if (previous?.objectURL && previous.objectURL !== current?.objectURL) URL.revokeObjectURL(previous.objectURL);
+    });
     const restore = ref(null);
     const uploadInput = ref(null);
     const folderInput = ref(null);
@@ -296,13 +299,31 @@ if (location.pathname.startsWith('/share/')) {
       restore.value = null;
     }
 
-    function canPreview(row) {
-      return !row.is_directory && row.size <= 262144 && /\.(txt|md|log|csv|json|xml|yaml|yml)$/i.test(row.name);
+    const previewTypes = {
+      png: ['img', 'image/png'], jpg: ['img', 'image/jpeg'], jpeg: ['img', 'image/jpeg'],
+      gif: ['img', 'image/gif'], webp: ['img', 'image/webp'], avif: ['img', 'image/avif'],
+      mp4: ['video', 'video/mp4'], webm: ['video', 'video/webm'], pdf: ['iframe', 'application/pdf'],
+    };
+
+    function previewType(row) {
+      if (row.is_directory || row.size == null) return null;
+      if (row.size <= 262144 && /\.(txt|md|log|csv|json|xml|yaml|yml)$/i.test(row.name)) return ['text', 'text/plain'];
+      const extension = row.name.split('.').at(-1).toLowerCase();
+      return row.size <= 64 * 1024 * 1024 && Object.hasOwn(previewTypes, extension) ? previewTypes[extension] : null;
     }
 
     async function openPreview(row) {
+      const [tag, mime] = previewType(row);
       const response = await request(pathURL('storage', active.value.id, [...path.value, row.name]) + '?revision=' + encode(row.revision));
-      panel.value = { title: row.name, preview: await response.text() };
+      if (tag === 'text') {
+        panel.value = { title: row.name, preview: await response.text() };
+      } else {
+        const content = await response.arrayBuffer();
+        if (content.byteLength !== row.size) throw new Error(t('failed'));
+        const signature = new Uint8Array(content.slice(0, 5));
+        if (tag === 'iframe' && new TextDecoder().decode(signature) !== '%PDF-') throw new Error(t('failed'));
+        panel.value = { title: row.name, tag, objectURL: URL.createObjectURL(new Blob([content], { type: mime })) };
+      }
       restore.value = null;
     }
 
@@ -476,7 +497,7 @@ if (location.pathname.startsWith('/share/')) {
           }),
           account.value ? button(t('signOut'), () => act(async () => {
             try { await request('/api/v1/auth/session', { method: 'DELETE' }); }
-            finally { token.value = ''; account.value = null; resources.value = []; rows.value = []; }
+            finally { token.value = ''; account.value = null; resources.value = []; rows.value = []; panel.value = null; }
           })) : null,
         ]),
       ]),
@@ -532,6 +553,10 @@ if (location.pathname.startsWith('/share/')) {
           panel.value ? h('section', { class: 'details', 'aria-label': panel.value.title }, [
             h('header', [h('h2', panel.value.title), button(t('close'), () => { panel.value = null; restore.value = null; })]),
             panel.value.preview != null ? h('pre', panel.value.preview) : null,
+            panel.value.tag === 'img' ? h('img', { class: 'preview-image', src: panel.value.objectURL, alt: panel.value.title }) : null,
+            panel.value.tag === 'video' ? h('video', { class: 'preview-video', src: panel.value.objectURL, controls: true, preload: 'metadata' }) : null,
+            panel.value.tag === 'iframe' ? h('iframe', { class: 'preview-pdf', src: panel.value.objectURL,
+              title: panel.value.title, sandbox: '', referrerpolicy: 'no-referrer' }) : null,
             panel.value.devices ? h('ul', panel.value.devices.map(device => h('li', { key: device.id }, [
               h('div', [h('strong', device.name || t('unknownDevice')),
                 h('div', { class: 'muted' }, t('expires') + ' · ' + new Intl.DateTimeFormat(language.value).format(device.expires * 1000))]),
@@ -617,7 +642,7 @@ if (location.pathname.startsWith('/share/')) {
               h('td', { class: 'muted' }, row.size == null ? '—' : formatSize(row.size)),
               h('td', { class: 'row-actions' }, [
                 button(t('download'), () => download(row)),
-                canPreview(row) ? button(t('preview'), () => act(() => openPreview(row))) : null,
+                previewType(row) ? button(t('preview'), () => act(() => openPreview(row))) : null,
                 active.value?.permission >= 3 ? button(t('share'), () => {
                   panel.value = { title: t('share') + ' · ' + row.name, share: row };
                   restore.value = null;
