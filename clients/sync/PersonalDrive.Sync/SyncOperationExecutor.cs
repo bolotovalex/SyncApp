@@ -41,6 +41,8 @@ public sealed class SyncOperationExecutor(SyncJournalClient transport, SyncTrans
                 {
                     download = await transfers.DownloadAsync(job.Resource, remotePath, Require(revision), stage, cancellationToken)
                         .ConfigureAwait(false);
+                    if (stage is FileStream file)
+                        file.Flush(flushToDisk: true);
                 }
                 await files.PublishDownloadAsync(job, operation.Id, path, fingerprint, download.Digest, cancellationToken).ConfigureAwait(false);
                 return new(path, download.Digest, download.Revision);

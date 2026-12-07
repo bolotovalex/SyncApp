@@ -85,9 +85,10 @@ public sealed class SqliteSyncState
 
     public void RegisterJob(JobIdentity job) => RegisterJob(job, null);
 
-    public void RegisterValidatedJob(JobIdentity job, SyncRootValidator validator) => RegisterJob(job, validator);
+    public DirectoryIdentity RegisterValidatedJob(JobIdentity job, SyncRootValidator validator) =>
+        RegisterJob(job, validator) ?? throw new InvalidOperationException("The job root could not be established.");
 
-    private void RegisterJob(JobIdentity job, SyncRootValidator? validator)
+    private DirectoryIdentity? RegisterJob(JobIdentity job, SyncRootValidator? validator)
     {
         ArgumentOutOfRangeException.ThrowIfEqual(job.Id, Guid.Empty);
         ArgumentException.ThrowIfNullOrWhiteSpace(job.ServerId);
@@ -109,6 +110,7 @@ public sealed class SqliteSyncState
         if (command.ExecuteNonQuery() != 1)
             throw new InvalidOperationException("The existing job belongs to a different folder pair or local root identity.");
         transaction.Commit();
+        return identity;
     }
 
     public JobCheckpoint ReadCheckpoint(Guid jobId)

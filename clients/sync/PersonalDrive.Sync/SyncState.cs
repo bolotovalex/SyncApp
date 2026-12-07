@@ -1,6 +1,9 @@
 namespace PersonalDrive.Sync;
 
-public sealed record JobIdentity(Guid Id, string ServerId, string Resource, string RemoteRoot, string LocalRoot);
+public sealed record JobIdentity(Guid Id, string ServerId, string Resource, string RemoteRoot, string LocalRoot)
+{
+    internal DirectoryIdentity? ExpectedLocalIdentity { get; init; }
+}
 
 public sealed record JobCheckpoint(long Generation, string? JournalCursor);
 

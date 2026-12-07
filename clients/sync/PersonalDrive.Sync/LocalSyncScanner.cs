@@ -9,6 +9,11 @@ public interface ILocalSyncScanner
 
 public sealed class LocalSyncScanner : ILocalSyncScanner
 {
+    internal const string StagingDirectory = ".personal-drive-sync-stage";
+
+    internal static bool IsReserved(string path) => path.Split('/')
+        .Any(part => part.Equals(StagingDirectory, StringComparison.OrdinalIgnoreCase));
+
     public async Task<LocalScan> ScanAsync(string root, Func<string, bool> excluded, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
@@ -45,6 +50,8 @@ public sealed class LocalSyncScanner : ILocalSyncScanner
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var path = folder.Prefix.Length == 0 ? child.Name : folder.Prefix + "/" + child.Name;
+                if (IsReserved(path))
+                    continue;
                 if (excluded(path))
                 {
                     unavailable.Add(path);

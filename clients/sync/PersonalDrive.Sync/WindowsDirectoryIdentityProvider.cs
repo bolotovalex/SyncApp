@@ -41,14 +41,13 @@ public sealed class WindowsDirectoryIdentityProvider : IDirectoryIdentityProvide
         return result;
     }
 
-    private static SafeFileHandle OpenDirectory(string path)
+    internal static SafeFileHandle OpenDirectory(string path, bool allowDelete = true)
     {
         const uint readAttributes = 0x80;
-        const uint shareAll = 7;
         const uint openExisting = 3;
         const uint backupSemantics = 0x02000000;
         const uint openReparsePoint = 0x00200000;
-        var handle = CreateFile(path, readAttributes, shareAll, IntPtr.Zero, openExisting,
+        var handle = CreateFile(path, readAttributes, allowDelete ? 7u : 3u, IntPtr.Zero, openExisting,
             backupSemantics | openReparsePoint, IntPtr.Zero);
         if (handle.IsInvalid || !GetAttributeTag(handle, 9, out var attributes, 8))
         {
@@ -62,6 +61,13 @@ public sealed class WindowsDirectoryIdentityProvider : IDirectoryIdentityProvide
             throw new IOException("Synchronization roots must use directories without reparse points.");
         }
         return handle;
+    }
+
+    internal static FileAttributes ReadAttributes(SafeFileHandle handle)
+    {
+        if (!GetAttributeTag(handle, 9, out var attributes, 8))
+            throw NativeError("Cannot check the Windows filesystem object.");
+        return (FileAttributes)attributes.Attributes;
     }
 
     private static string FinalPath(SafeFileHandle directory)
@@ -104,7 +110,7 @@ public sealed class WindowsDirectoryIdentityProvider : IDirectoryIdentityProvide
     }
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition,
+    internal static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition,
         uint flags, IntPtr template);
 
     [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]

@@ -335,3 +335,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Persisted the remote index with its cursor, converged baselines and queued work in one SQLite transaction. Subsequent runs replay committed events. A fresh snapshot repairs an expired cursor or missing historical metadata. Folder deletion refreshes stale ancestor revisions before planning.
 - All twenty-three Windows tests passed. Linux Go vet and test binary compilation succeeded. The Docker Engine did not respond during the runtime test attempt.
+
+### M4 Windows local publication — 2026-12-07
+
+- Implemented Windows rooted file reads and download staging. Parent directories are pinned during mutations, the job root identity is rechecked, and verified file objects are renamed without replacement. Replacements and deletions retire the previous content into reserved staging. Empty directory deletion rechecks for content after retirement.
+- All twenty-four Windows tests passed, including repeated publication, stale deletion rejection, prior-byte preservation, and an empty-directory round trip. Recovery-copy cleanup and conflict resolution remain open.

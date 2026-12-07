@@ -6,9 +6,10 @@ public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient ser
     public async Task<SyncPlan?> PrepareAsync(JobIdentity job, SyncDirection direction, bool caseSensitivePaths,
         Func<string, bool> excluded, CancellationToken cancellationToken = default)
     {
+        bool IsExcluded(string path) => LocalSyncScanner.IsReserved(path) || excluded(path);
         state.RegisterValidatedJob(job, roots);
         var checkpoint = state.ReadCheckpoint(job.Id);
-        var local = await scanner.ScanAsync(job.LocalRoot, excluded, cancellationToken).ConfigureAwait(false);
+        var local = await scanner.ScanAsync(job.LocalRoot, IsExcluded, cancellationToken).ConfigureAwait(false);
         var known = state.ReadRemoteCache(job.Id, checkpoint);
         var observed = known is not null && checkpoint.JournalCursor is { } saved
             ? await ReplayAsync(job.Resource, known, saved, cancellationToken).ConfigureAwait(false)
@@ -17,14 +18,14 @@ public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient ser
         var remote = RelativeEntries(job, view.Entries);
         var pending = state.ReadQueue(job.Id, int.MaxValue);
         var baselines = state.ReadBaselines(job.Id);
-        var plan = SyncPlanner.Plan(direction, local.Entries, remote, baselines, pending, caseSensitivePaths, local.Unavailable, excluded);
+        var plan = SyncPlanner.Plan(direction, local.Entries, remote, baselines, pending, caseSensitivePaths, local.Unavailable, IsExcluded);
         var staleDirectories = remote.Where(entry => entry.RevisionStale).Select(entry => entry.Path).ToHashSet(StringComparer.Ordinal);
         if (plan.Operations.Any(operation => operation.Kind == SyncOperationKind.DeleteRemoteDirectory &&
             staleDirectories.Contains(operation.Path)))
         {
             view = await ReadSnapshotAsync(job.Resource, cancellationToken).ConfigureAwait(false);
             plan = SyncPlanner.Plan(direction, local.Entries, RelativeEntries(job, view.Entries), baselines,
-                pending, caseSensitivePaths, local.Unavailable, excluded);
+                pending, caseSensitivePaths, local.Unavailable, IsExcluded);
         }
         cancellationToken.ThrowIfCancellationRequested();
         state.RegisterValidatedJob(job, roots);

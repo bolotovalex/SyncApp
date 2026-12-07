@@ -25,11 +25,11 @@ public sealed class SyncQueueRunner(SqliteSyncState state, SyncRootValidator roo
                 break;
             if (deferred.Any(item => Overlaps(item.Operation.Path, operation.Path, comparison)))
                 continue;
-            state.RegisterValidatedJob(job, roots);
+            var boundJob = job with { ExpectedLocalIdentity = state.RegisterValidatedJob(job, roots) };
             FileBaseline baseline;
             try
             {
-                baseline = await executor.ExecuteAsync(job, operation, cancellationToken).ConfigureAwait(false);
+                baseline = await executor.ExecuteAsync(boundJob, operation, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException)
             {
