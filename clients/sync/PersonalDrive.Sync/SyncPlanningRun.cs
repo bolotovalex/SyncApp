@@ -1,11 +1,12 @@
 namespace PersonalDrive.Sync;
 
-public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient server, ILocalSyncScanner scanner)
+public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient server, ILocalSyncScanner scanner,
+    SyncRootValidator roots)
 {
     public async Task<SyncPlan?> PrepareAsync(JobIdentity job, SyncDirection direction, bool caseSensitivePaths,
         Func<string, bool> excluded, CancellationToken cancellationToken = default)
     {
-        state.RegisterJob(job);
+        state.RegisterValidatedJob(job, roots);
         var checkpoint = state.ReadCheckpoint(job.Id);
         var local = await scanner.ScanAsync(job.LocalRoot, excluded, cancellationToken).ConfigureAwait(false);
         var remote = new List<SnapshotEntry>();
@@ -32,6 +33,7 @@ public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient ser
         var plan = SyncPlanner.Plan(direction, local.Entries, remote, state.ReadBaselines(job.Id),
             state.ReadQueue(job.Id, int.MaxValue), caseSensitivePaths, local.Unavailable, excluded);
         cancellationToken.ThrowIfCancellationRequested();
+        state.RegisterValidatedJob(job, roots);
         return state.TryQueueBatch(job.Id, checkpoint, page.JournalCursor, plan.Operations, plan.Converged) ? plan : null;
     }
 }

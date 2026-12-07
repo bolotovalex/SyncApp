@@ -96,9 +96,17 @@ public static class SyncPlanner
                 continue;
             }
 
-            var kind = send
-                ? left is null ? SyncOperationKind.DeleteRemote : left.Directory ? SyncOperationKind.CreateRemoteDirectory : SyncOperationKind.Upload
-                : right is null ? SyncOperationKind.DeleteLocal : right.Directory ? SyncOperationKind.CreateLocalDirectory : SyncOperationKind.Download;
+            var kind = (send, left, right) switch
+            {
+                (true, null, { Directory: true }) => SyncOperationKind.DeleteRemoteDirectory,
+                (true, null, _) => SyncOperationKind.DeleteRemote,
+                (true, { Directory: true }, _) => SyncOperationKind.CreateRemoteDirectory,
+                (true, _, _) => SyncOperationKind.Upload,
+                (false, { Directory: true }, null) => SyncOperationKind.DeleteLocalDirectory,
+                (false, _, null) => SyncOperationKind.DeleteLocal,
+                (false, _, { Directory: true }) => SyncOperationKind.CreateLocalDirectory,
+                _ => SyncOperationKind.Download,
+            };
             operations.Add(new(Guid.NewGuid(), kind, path, right?.Revision, left?.Fingerprint));
         }
         return new(operations, converged, conflicts);

@@ -324,3 +324,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Implemented M3 block upload retries with the stable queued operation key, and revision-bound download resumption into private staging. The client verifies block and whole-content BLAKE3 hashes and skips verified staged blocks.
 - All nineteen Windows tests passed. Transfer tests use a protocol test handler and cover stored upload outcomes, corrupt response rejection and staging reuse.
+
+### M4 root identity and queue execution — 2026-12-07
+
+- Added Windows directory ancestry checks using volume GUID and file identities, with validation at registration and before planning or executing work. The original root identity persists, so a replacement at the same path cannot reuse the job baseline.
+- Added a queue runner that retains failed operations and their retry identities while executing unrelated paths. The operation executor supports M3 mutations and transfer orchestration through a rooted local-files interface.
+- All twenty-two Windows tests passed. A production rooted local write implementation, conflict resolution, incremental replay integration and two-client acceptance testing remain pending.

@@ -55,8 +55,15 @@ public sealed class SqliteSyncState
                     PRAGMA user_version=2;
                     """))
                     schema.ExecuteNonQuery();
-                break;
+                goto case 2;
             case 2:
+                using (var schema = Command(connection, transaction, """
+                    ALTER TABLE jobs ADD COLUMN root_identity TEXT;
+                    PRAGMA user_version=3;
+                    """))
+                    schema.ExecuteNonQuery();
+                break;
+            case 3:
                 break;
             default:
                 throw new InvalidOperationException("Unsupported synchronization database version.");
@@ -64,23 +71,32 @@ public sealed class SqliteSyncState
         transaction.Commit();
     }
 
-    public void RegisterJob(JobIdentity job)
+    public void RegisterJob(JobIdentity job) => RegisterJob(job, null);
+
+    public void RegisterValidatedJob(JobIdentity job, SyncRootValidator validator) => RegisterJob(job, validator);
+
+    private void RegisterJob(JobIdentity job, SyncRootValidator? validator)
     {
         ArgumentOutOfRangeException.ThrowIfEqual(job.Id, Guid.Empty);
         ArgumentException.ThrowIfNullOrWhiteSpace(job.ServerId);
         ArgumentException.ThrowIfNullOrWhiteSpace(job.Resource);
         ArgumentException.ThrowIfNullOrWhiteSpace(job.LocalRoot);
         using var connection = Open();
-        using var command = Command(connection, null, """
-            INSERT INTO jobs(id, server_id, resource, remote_root, local_root)
-                VALUES ($job, $server, $resource, $remote, $local)
-            ON CONFLICT(id) DO UPDATE SET id=excluded.id
+        using var transaction = connection.BeginTransaction();
+        var identity = validator?.Validate(job, ReadJobs(connection, transaction));
+        var root = identity is null ? null : System.Text.Json.JsonSerializer.Serialize(identity);
+        using var command = Command(connection, transaction, """
+            INSERT INTO jobs(id, server_id, resource, remote_root, local_root, root_identity)
+                VALUES ($job, $server, $resource, $remote, $local, $root)
+            ON CONFLICT(id) DO UPDATE SET root_identity=COALESCE(root_identity, excluded.root_identity)
                 WHERE server_id=excluded.server_id AND resource=excluded.resource
                     AND remote_root=excluded.remote_root AND local_root=excluded.local_root
+                    AND (root_identity IS NULL OR excluded.root_identity IS NULL OR root_identity=excluded.root_identity)
             """, ("$job", Key(job.Id)), ("$server", job.ServerId), ("$resource", job.Resource),
-            ("$remote", job.RemoteRoot), ("$local", job.LocalRoot));
+            ("$remote", job.RemoteRoot), ("$local", job.LocalRoot), ("$root", root));
         if (command.ExecuteNonQuery() != 1)
-            throw new InvalidOperationException("The existing job belongs to a different folder pair.");
+            throw new InvalidOperationException("The existing job belongs to a different folder pair or local root identity.");
+        transaction.Commit();
     }
 
     public JobCheckpoint ReadCheckpoint(Guid jobId)
@@ -92,6 +108,18 @@ public sealed class SqliteSyncState
         if (!reader.Read())
             throw new InvalidOperationException("The synchronization job has not been registered.");
         return new(reader.GetInt64(0), OptionalString(reader, 1));
+    }
+
+    private static IReadOnlyList<JobIdentity> ReadJobs(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using var command = Command(connection, transaction,
+            "SELECT id, server_id, resource, remote_root, local_root FROM jobs ORDER BY id");
+        using var reader = command.ExecuteReader();
+        var jobs = new List<JobIdentity>();
+        while (reader.Read())
+            jobs.Add(new(Guid.ParseExact(reader.GetString(0), "N"), reader.GetString(1), reader.GetString(2),
+                reader.GetString(3), reader.GetString(4)));
+        return jobs;
     }
 
     public ScheduleProgress ReadScheduleProgress(Guid jobId)

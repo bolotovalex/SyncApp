@@ -12,6 +12,8 @@ public enum SyncOperationKind
     DeleteLocal,
     CreateRemoteDirectory,
     CreateLocalDirectory,
+    DeleteRemoteDirectory,
+    DeleteLocalDirectory,
 }
 
 public sealed record QueuedOperation(
