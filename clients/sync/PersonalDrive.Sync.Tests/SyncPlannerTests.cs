@@ -109,4 +109,25 @@ public sealed class SyncPlannerTests
             remote.Select(item => item with { Path = "new" + item.Path[3..] }).ToArray(), prior, [], false).Operations.Single();
         Assert.AreEqual(SyncOperationKind.MoveLocalDirectory, inbound.Kind);
     }
+
+    [TestMethod]
+    public void DirectoryDeletionRequiresEveryDescendantToMatchTheBaseline()
+    {
+        LocalSyncEntry[] local = [new("tree", true, "directory"), new("tree/file", false, "same")];
+        SnapshotEntry[] remote = [new("tree", "root-r", true, null, null), File("tree/file", "file-r", "same")];
+        FileBaseline[] prior = [new("tree", "directory", "root-r"), new("tree/file", "same", "file-r")];
+        var outgoing = SyncPlanner.Plan(SyncDirection.TwoWay, [], remote, prior, [], false).Operations.Single();
+        Assert.AreEqual(SyncOperationKind.DeleteRemoteDirectory, outgoing.Kind);
+        Assert.AreEqual("root-r", outgoing.RemoteRevision);
+        StringAssert.Contains(outgoing.TreeManifest!, "\"file\"");
+        var incoming = SyncPlanner.Plan(SyncDirection.DownloadOnly, local, [], prior, [], false).Operations.Single();
+        Assert.AreEqual(SyncOperationKind.DeleteLocalDirectory, incoming.Kind);
+        Assert.AreEqual(outgoing.TreeManifest, incoming.TreeManifest);
+        var concurrent = SyncPlanner.Plan(SyncDirection.UploadOnly, [], [remote[0], File("tree/file", "new", "edit")], prior, [], false);
+        Assert.HasCount(0, concurrent.Operations);
+        Assert.AreEqual(SyncConflictKind.NonEmptyDirectory, concurrent.Conflicts.Single().Kind);
+        var excluded = SyncPlanner.Plan(SyncDirection.TwoWay, [], remote, prior, [], false, excluded: path => path == "tree/file");
+        Assert.HasCount(0, excluded.Operations);
+        Assert.HasCount(0, SyncPlanner.Plan(SyncDirection.Backup, [], remote, prior, [], false).Operations);
+    }
 }

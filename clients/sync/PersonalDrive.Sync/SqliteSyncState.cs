@@ -355,7 +355,7 @@ public sealed class SqliteSyncState
     public bool TryComplete(Guid jobId, Guid operationId, FileBaseline baseline) =>
         TryComplete(jobId, operationId, baseline, null);
 
-    internal bool TryComplete(Guid jobId, Guid operationId, FileBaseline baseline, string? source)
+    internal bool TryComplete(Guid jobId, Guid operationId, FileBaseline baseline, string? source, bool retiredTree = false)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
@@ -375,6 +375,13 @@ public sealed class SqliteSyncState
         WriteBaseline(connection, transaction, jobId, baseline);
         if (source is not null)
             WriteBaseline(connection, transaction, jobId, new(source, null, null));
+        if (retiredTree)
+        {
+            using var retire = Command(connection, transaction, """
+                DELETE FROM baselines WHERE job_id=$job AND substr(path,1,length($prefix))=$prefix
+                """, ("$job", Key(jobId)), ("$prefix", (source ?? baseline.Path) + "/"));
+            retire.ExecuteNonQuery();
+        }
         using var update = Command(connection, transaction,
             "UPDATE jobs SET generation=generation+1 WHERE id=$job", ("$job", Key(jobId)));
         update.ExecuteNonQuery();

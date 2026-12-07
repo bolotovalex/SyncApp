@@ -213,6 +213,33 @@ public sealed class WindowsRootedSyncFiles : IRootedSyncFiles
         }
     }
 
+    public async Task DeleteTreeAsync(JobIdentity job, Guid operation, string path, string manifest,
+        CancellationToken cancellationToken)
+    {
+        using var target = Scope.ForPath(job, path);
+        using var stage = Scope.ForStaging(job);
+        var backup = stage.Backup(operation);
+        using var current = OpenObject(target.Path, ReadAttributes | Delete, OpenExisting, directory: true);
+        if (current is null)
+        {
+            using var previous = WindowsDirectoryIdentityProvider.OpenDirectory(backup, allowDelete: false);
+            await CheckTreeAsync(backup, manifest, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        await CheckTreeAsync(target.Path, manifest, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        Rename(current, backup);
+        try
+        {
+            await CheckTreeAsync(backup, manifest, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            TryRestore(current, target.Path);
+            throw;
+        }
+    }
+
     private static SafeFileHandle? OpenObject(string path, uint access, uint mode, bool directory)
     {
         var handle = WindowsDirectoryIdentityProvider.CreateFile(path, access, 1, IntPtr.Zero, mode, NoFollow, IntPtr.Zero);

@@ -9,6 +9,7 @@ public interface IRootedSyncFiles
     Task MoveAsync(JobIdentity job, string source, string destination, string expectedFingerprint, CancellationToken cancellationToken);
     Task VerifyTreeAsync(JobIdentity job, string path, string manifest, CancellationToken cancellationToken);
     Task MoveTreeAsync(JobIdentity job, string source, string destination, string manifest, CancellationToken cancellationToken);
+    Task DeleteTreeAsync(JobIdentity job, Guid operation, string path, string manifest, CancellationToken cancellationToken);
     Task<Stream> OpenReadAsync(JobIdentity job, string path, CancellationToken cancellationToken);
     Task<Stream> OpenDownloadStagingAsync(JobIdentity job, Guid operation, CancellationToken cancellationToken);
     Task PublishDownloadAsync(JobIdentity job, Guid operation, string path, string? expectedFingerprint,
@@ -60,8 +61,11 @@ public sealed class SyncOperationExecutor(SyncJournalClient transport, SyncTrans
                 return new(path, "directory", Require(revision));
             case SyncOperationKind.DeleteLocal:
             case SyncOperationKind.DeleteLocalDirectory:
-                await files.DeleteAsync(job, operation.Id, path, Require(fingerprint),
-                    operation.Kind == SyncOperationKind.DeleteLocalDirectory, cancellationToken).ConfigureAwait(false);
+                if (operation.Kind == SyncOperationKind.DeleteLocalDirectory && operation.TreeManifest is { } tree)
+                    await files.DeleteTreeAsync(job, operation.Id, path, tree, cancellationToken).ConfigureAwait(false);
+                else
+                    await files.DeleteAsync(job, operation.Id, path, Require(fingerprint),
+                        operation.Kind == SyncOperationKind.DeleteLocalDirectory, cancellationToken).ConfigureAwait(false);
                 return new(path, null, null);
             case SyncOperationKind.CreateRemoteDirectory:
                 await files.VerifyAsync(job, path, fingerprint, cancellationToken).ConfigureAwait(false);
@@ -150,6 +154,8 @@ public sealed class SyncOperationExecutor(SyncJournalClient transport, SyncTrans
         var endpoint = directory ? "storage-folders" : "storage";
         var target = "/api/v1/" + endpoint + "/" + Uri.EscapeDataString(job.Resource) + "/" +
             string.Join('/', path.Split('/').Select(Uri.EscapeDataString));
+        if (!create && directory && operation.TreeManifest is not null)
+            target += "?recursive=true";
         using var request = new HttpRequestMessage(create ? HttpMethod.Put : HttpMethod.Delete, target);
         request.Headers.Add("Idempotency-Key", operation.IdempotencyKey);
         if (create)

@@ -103,6 +103,47 @@ public static class SyncPlanner
             var receive = remoteChanged && direction is SyncDirection.TwoWay or SyncDirection.DownloadOnly;
             if (!send && !receive)
                 continue;
+            var deletingRemoteTree = send && left is null && right is { Directory: true } && remoteParents.Contains(path);
+            var deletingLocalTree = receive && right is null && left is { Directory: true } && localParents.Contains(path);
+            if (deletingRemoteTree || deletingLocalTree)
+            {
+                var serverTree = deletingRemoteTree
+                    ? remote.Where(entry => DirectoryMovePlanner.Below(entry.Path, path, comparer)).ToArray()
+                    : [];
+                var localTree = deletingLocalTree
+                    ? local.Where(entry => DirectoryMovePlanner.Below(entry.Path, path, comparer)).ToArray()
+                    : [];
+                var tree = deletingRemoteTree
+                    ? serverTree.Select(entry => (entry.Path, Fingerprint: entry.Directory ? "directory" : entry.Digest,
+                        Revision: (string?)entry.Revision, entry.Directory, entry.RevisionStale)).ToArray()
+                    : localTree.Select(entry => (entry.Path, Fingerprint: (string?)entry.Fingerprint, Revision: (string?)null, entry.Directory, RevisionStale: false)).ToArray();
+                var matchingPaths = tree.Select(entry => entry.Path).ToHashSet(comparer);
+                var missingSideParents = deletingRemoteTree ? localParents : remoteParents;
+                var unchanged = !missingSideParents.Contains(path) && matchingPaths.Count == tree.Length &&
+                    tree.All(entry =>
+                    {
+                        var knownEntries = priorByPath[entry.Path];
+                        var known = knownEntries.FirstOrDefault();
+                        return knownEntries.Count() == 1 && known is not null && known.Path == entry.Path &&
+                            entry.Fingerprint is not null && known.LocalFingerprint == entry.Fingerprint && known.RemoteRevision is not null &&
+                            !entry.RevisionStale && (!deletingRemoteTree || entry.Directory || known.RemoteRevision == entry.Revision);
+                    }) &&
+                    !baselines.Any(item => item.LocalFingerprint is not null && item.RemoteRevision is not null &&
+                        DirectoryMovePlanner.Below(item.Path, path, comparer) && !matchingPaths.Contains(item.Path));
+                if (unchanged)
+                {
+                    var manifest = DirectoryMovePlanner.Encode(tree.Select(entry => new DirectoryMoveEntry(
+                        entry.Path.Length == path.Length ? "" : entry.Path[(path.Length + 1)..], entry.Fingerprint!)));
+                    operations.Add(new(Guid.NewGuid(), deletingRemoteTree ? SyncOperationKind.DeleteRemoteDirectory : SyncOperationKind.DeleteLocalDirectory,
+                        path, right?.Revision, left?.Fingerprint, TreeManifest: manifest));
+                }
+                else
+                {
+                    conflicts.Add(new(path, SyncConflictKind.NonEmptyDirectory, left, right));
+                }
+                blocked.Add(path);
+                continue;
+            }
             if (localChanged && remoteChanged)
             {
                 if (direction == SyncDirection.TwoWay && left is { Directory: false } && right is { Directory: false })
@@ -114,15 +155,6 @@ public static class SyncPlanner
                 blocked.Add(path);
                 continue;
             }
-            var deletion = send ? left is null : right is null;
-            if (deletion && (send ? right?.Directory : left?.Directory) == true &&
-                (send ? remoteParents : localParents).Contains(path))
-            {
-                conflicts.Add(new(path, SyncConflictKind.NonEmptyDirectory, left, right));
-                blocked.Add(path);
-                continue;
-            }
-
             var kind = (send, left, right) switch
             {
                 (true, null, { Directory: true }) => SyncOperationKind.DeleteRemoteDirectory,

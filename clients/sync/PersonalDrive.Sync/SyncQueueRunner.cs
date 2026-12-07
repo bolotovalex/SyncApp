@@ -41,7 +41,8 @@ public sealed class SyncQueueRunner(SqliteSyncState state, SyncRootValidator roo
             }
             if (!string.Equals(baseline.Path, operation.DestinationPath ?? operation.Path, StringComparison.Ordinal))
                 throw new InvalidOperationException("The operation executor returned a baseline for a different path.");
-            if (state.TryComplete(job.Id, operation.Id, baseline, operation.DestinationPath is null ? null : operation.Path))
+            if (state.TryComplete(job.Id, operation.Id, baseline, operation.DestinationPath is null ? null : operation.Path,
+                retiredTree: operation.TreeManifest is not null))
                 completed++;
         }
         return new(completed, deferred);

@@ -37,6 +37,13 @@ public sealed class WindowsRootedSyncFilesTests
             Assert.IsFalse(Directory.Exists(source.FullName));
             Assert.IsTrue(Directory.Exists(Path.Combine(root.FullName, "new", "empty")));
             Assert.AreEqual("abc", await File.ReadAllTextAsync(Path.Combine(root.FullName, "new", "file")));
+            var removal = Guid.NewGuid();
+            await files.DeleteTreeAsync(job, removal, "new", manifest, default);
+            await files.DeleteTreeAsync(job, removal, "new", manifest, default);
+            Assert.IsFalse(Directory.Exists(Path.Combine(root.FullName, "new")));
+            var retired = Path.Combine(root.FullName, ".personal-drive-sync-stage", removal.ToString("N") + ".previous");
+            Assert.IsTrue(Directory.Exists(Path.Combine(retired, "empty")));
+            Assert.AreEqual("abc", await File.ReadAllTextAsync(Path.Combine(retired, "file")));
         }
         finally { root.Delete(recursive: true); }
     }
