@@ -397,3 +397,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Added a bilingual Vue file workspace at /files, served by the Go binary with a locally embedded Vue 3.5.47 runtime and MIT notice. Browser sessions keep bearer credentials in memory. The workspace lists granted resources and supports browsing, paginated listings, upload, download, conditional replacement, dir creation, rename and deletion to trash. The existing administrative status page links to it.
 - Node syntax checks, Linux-targeted Go vet and test binary compilation passed. Headless Chrome exercised Russian sign-in, listing, a revision-checked delete and conflict feedback under the embedded content policy with a test HTTP handler. Real-server browser acceptance remains open.
+
+### M5 trash, versions and text preview — 2026-12-07
+
+- Added a resource-authorized version listing for retained files. The browser lists trash and history, downloads historical revisions, and restores a copy to an explicitly absent destination using the existing recovery endpoints. Small text previews render as plain text.
+- Linux-targeted Go vet and test binary compilation passed. Headless Chrome with a test HTTP handler verified the trash and history panels and a restore conflict using If-None-Match.

@@ -18,6 +18,42 @@ type historyPolicy struct {
 	Count   int64 `json:"max_previous_versions"`
 }
 
+func (s *state) listFileVersions(w http.ResponseWriter, r *http.Request) {
+	resource, relative, ok := storageTarget(r)
+	if !ok {
+		sendReply(w, reply{http.StatusBadRequest, nil}, nil)
+		return
+	}
+	type version struct {
+		Revision     string `json:"revision"`
+		Size         int64  `json:"size"`
+		SupersededAt *int64 `json:"superseded_at,omitempty"`
+		Current      bool   `json:"current"`
+	}
+	s.transaction(w, r, func(ctx context.Context, tx *sql.Tx, user account, _ *http.Request) (reply, error) {
+		status, err := storageAccess(ctx, tx, user, resource, 1)
+		if err != nil || status != http.StatusOK {
+			return reply{status, nil}, err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT r.revision,r.size,r.superseded_at,
+			EXISTS(SELECT 1 FROM indexed_files i WHERE i.resource=r.resource AND i.path=r.path AND i.revision=r.revision)
+			FROM file_revisions r WHERE r.resource=? AND r.path=? ORDER BY r.rowid DESC LIMIT 100`, resource, relative)
+		if err != nil {
+			return reply{}, err
+		}
+		defer rows.Close()
+		items := []version{}
+		for rows.Next() {
+			var item version
+			if err := rows.Scan(&item.Revision, &item.Size, &item.SupersededAt, &item.Current); err != nil {
+				return reply{}, err
+			}
+			items = append(items, item)
+		}
+		return reply{http.StatusOK, items}, rows.Err()
+	}, true, false)
+}
+
 func migrateHistory(ctx context.Context, tx *sql.Tx) error {
 	for _, query := range []string{
 		"ALTER TABLE file_revisions ADD COLUMN superseded_at INTEGER",

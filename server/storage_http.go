@@ -18,6 +18,7 @@ import (
 
 func (s *state) storageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/storage-resources", s.listWebResources)
+	mux.HandleFunc("GET /api/v1/storage-versions/{resource}/{path...}", s.listFileVersions)
 	mux.HandleFunc("PUT /api/v1/sync/uploads/{upload}", s.beginUpload)
 	mux.HandleFunc("GET /api/v1/sync/uploads/{upload}", s.uploadStatus)
 	mux.HandleFunc("DELETE /api/v1/sync/uploads/{upload}", s.uploadStatus)

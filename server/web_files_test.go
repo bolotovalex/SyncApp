@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -41,4 +42,28 @@ func TestEmbeddedFileManagerAndResourceAccess(t *testing.T) {
 		t.Fatalf("unexpected resource list: %+v", items)
 	}
 	identityRequest(t, h, "GET", "/api/v1/storage-children/other/", token, "", 403)
+	const file = "/api/v1/storage/personal:1/notes.txt"
+	put := func(text, name, condition string) indexedRevision {
+		t.Helper()
+		r := httptest.NewRequest("PUT", file, strings.NewReader(text))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set(name, condition)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 && w.Code != 201 {
+			t.Fatalf("write file status %d", w.Code)
+		}
+		return identityJSON[indexedRevision](t, w.Body.Bytes())
+	}
+	first := put("old", "If-None-Match", "*")
+	second := put("new bytes", "If-Match", strconv.Quote(first.Revision))
+	type version struct {
+		Revision string
+		Current  bool
+	}
+	versions := identityJSON[[]version](t, identityRequest(t, h, "GET", "/api/v1/storage-versions/personal:1/notes.txt", token, "", 200))
+	if len(versions) != 2 || versions[0] != (version{second.Revision, true}) || versions[1] != (version{first.Revision, false}) {
+		t.Fatalf("unexpected versions: %+v", versions)
+	}
+	identityRequest(t, h, "GET", "/api/v1/storage-versions/other/notes.txt", token, "", 403)
 }

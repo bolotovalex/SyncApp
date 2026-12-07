@@ -16,6 +16,9 @@ const languages = {
     failed: 'The request could not be completed.', tooLarge: 'This file exceeds the upload limit.',
     capacity: 'Storage or quota is full.', invalid: 'Use a single name without slashes or dot segments.',
     device: 'Web file manager', admin: 'Server status', selected: 'Current folder',
+    trash: 'Trash', versions: 'Versions', restore: 'Restore a copy', current: 'Current version',
+    date: 'Date', close: 'Close', destination: 'Restore to (relative path from the resource root)',
+    noEntries: 'No entries.', preview: 'Preview',
   },
   ru: {
     files: 'Файлы', signIn: 'Войти', signOut: 'Выйти', username: 'Имя пользователя', password: 'Пароль',
@@ -29,6 +32,9 @@ const languages = {
     failed: 'Не удалось выполнить запрос.', tooLarge: 'Файл превышает лимит загрузки.',
     capacity: 'Хранилище заполнено или исчерпана квота.', invalid: 'Введите одно имя без косых черт и сегментов из точек.',
     device: 'Веб-клиент', admin: 'Состояние сервера', selected: 'Текущая папка',
+    trash: 'Корзина', versions: 'Версии', restore: 'Восстановить копию', current: 'Текущая версия',
+    date: 'Дата', close: 'Закрыть', destination: 'Путь восстановления от корня ресурса',
+    noEntries: 'Нет записей.', preview: 'Просмотр',
   },
 };
 
@@ -54,6 +60,8 @@ createApp({
     const error = ref('');
     const working = ref(false);
     const editor = ref(null);
+    const panel = ref(null);
+    const restore = ref(null);
     const uploadInput = ref(null);
     let uploadTarget = null;
 
@@ -113,6 +121,8 @@ createApp({
       next.value = page.next || '';
       revision.value = page.revision;
       editor.value = null;
+      panel.value = null;
+      restore.value = null;
     }
 
     async function more() {
@@ -173,14 +183,59 @@ createApp({
     }
 
     function download(row) {
+      return downloadRevision([...path.value, row.name], row.revision);
+    }
+
+    function downloadRevision(parts, selectedRevision) {
       return act(async () => {
-        const response = await request(pathURL('storage', active.value.id, [...path.value, row.name]) + '?revision=' + encode(row.revision));
+        const response = await request(pathURL('storage', active.value.id, parts) + '?revision=' + encode(selectedRevision));
         const url = URL.createObjectURL(await response.blob());
         const link = document.createElement('a');
         link.href = url;
-        link.download = row.name;
+        link.download = parts.at(-1);
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+    }
+
+    async function openTrash() {
+      const entries = await (await request('/api/v1/storage-trash/' + encode(active.value.id))).json();
+      panel.value = { title: t('trash'), entries };
+      restore.value = null;
+    }
+
+    async function openVersions(row) {
+      const parts = [...path.value, row.name];
+      const entries = await (await request(pathURL('storage-versions', active.value.id, parts))).json();
+      panel.value = { title: t('versions') + ' · ' + row.name,
+        entries: entries.map(entry => ({ ...entry, path: parts.join('/') })) };
+      restore.value = null;
+    }
+
+    function canPreview(row) {
+      return !row.is_directory && row.size <= 262144 && /\.(txt|md|log|csv|json|xml|yaml|yml)$/i.test(row.name);
+    }
+
+    async function openPreview(row) {
+      const response = await request(pathURL('storage', active.value.id, [...path.value, row.name]) + '?revision=' + encode(row.revision));
+      panel.value = { title: row.name, preview: await response.text() };
+      restore.value = null;
+    }
+
+    async function restoreEntry(event) {
+      event.preventDefault();
+      const target = new FormData(event.target).get('destination');
+      const parts = target.split('/');
+      if (parts.some(part => !part || part === '.' || part === '..' || /[\\\0]/.test(part))) {
+        error.value = t('invalid');
+        return;
+      }
+      const entry = restore.value;
+      await act(async () => {
+        const kind = entry.is_directory ? 'storage-folder-restore' : 'storage-restore';
+        const body = json({ source_path: entry.path, revision: entry.revision });
+        await request(pathURL(kind, active.value.id, parts), { ...body, method: 'POST', headers: { ...body.headers, ...absent } });
+        await navigate(active.value, parts.slice(0, -1));
       });
     }
 
@@ -238,12 +293,39 @@ createApp({
             ]),
             h('div', { class: 'toolbar' }, [
               button(t('refresh'), () => act(() => navigate(active.value, path.value))),
+              button(t('trash'), () => act(openTrash)),
               active.value?.permission >= 2 ? button(t('newFolder'), () => { editor.value = { row: null }; }) : null,
               active.value?.permission >= 2 ? button(t('upload'), () => chooseUpload(), { class: 'primary' }) : null,
               h('input', { type: 'file', hidden: true, ref: uploadInput, onChange: uploadFile }),
             ]),
           ]),
           message(),
+          panel.value ? h('section', { class: 'details', 'aria-label': panel.value.title }, [
+            h('header', [h('h2', panel.value.title), button(t('close'), () => { panel.value = null; restore.value = null; })]),
+            panel.value.preview != null ? h('pre', panel.value.preview) : null,
+            panel.value.entries?.length === 0 ? h('p', t('noEntries')) : null,
+            panel.value.entries?.length ? h('ul', panel.value.entries.map(entry => h('li', { key: entry.revision }, [
+              h('div', [
+                h('strong', entry.path),
+                h('div', { class: 'muted' }, [
+                  entry.current ? t('current') : (entry.deleted_at || entry.superseded_at)
+                    ? new Intl.DateTimeFormat(language.value, { dateStyle: 'medium', timeStyle: 'short' }).format((entry.deleted_at || entry.superseded_at) * 1000)
+                    : '',
+                  entry.size == null ? '' : ' · ' + formatSize(entry.size),
+                ]),
+              ]),
+              h('div', { class: 'row-actions' }, [
+                entry.is_directory ? null : button(t('download'), () => downloadRevision(entry.path.split('/'), entry.revision)),
+                active.value?.permission >= 2 ? button(t('restore'), () => { restore.value = entry; }) : null,
+              ]),
+            ]))) : null,
+            restore.value ? h('form', { class: 'editor', key: restore.value.revision, onSubmit: restoreEntry }, [
+              field(t('destination'), 'destination', 'text', { required: true,
+                value: restore.value.deleted_at ? restore.value.path : restore.value.path + ' (restored)' }),
+              h('button', { type: 'submit', class: 'primary', disabled: working.value }, t('restore')),
+              button(t('cancel'), () => { restore.value = null; }),
+            ]) : null,
+          ]) : null,
           editor.value ? h('form', { class: 'editor', onSubmit: saveName }, [
             field(t('fileName'), 'name', 'text', { required: true, value: editor.value.row?.name || '' }),
             h('button', { class: 'primary', type: 'submit', disabled: working.value }, t('save')),
@@ -260,6 +342,8 @@ createApp({
               h('td', { class: 'muted' }, row.size == null ? '—' : formatSize(row.size)),
               h('td', { class: 'row-actions' }, [
                 row.is_directory ? null : button(t('download'), () => download(row)),
+                canPreview(row) ? button(t('preview'), () => act(() => openPreview(row))) : null,
+                row.is_directory ? null : button(t('versions'), () => act(() => openVersions(row))),
                 active.value?.permission >= 2 ? button(t('rename'), () => { editor.value = { row }; }) : null,
                 active.value?.permission >= 2 && !row.is_directory ? button(t('replace'), () => chooseUpload(row)) : null,
                 active.value?.permission >= 2 ? button(t('remove'), () => remove(row)) : null,

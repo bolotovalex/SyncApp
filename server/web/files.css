@@ -64,6 +64,12 @@ tr:last-child td { border-bottom: 0; }
 .row-actions button { font-size: .86rem; padding: .32rem .48rem; margin: .12rem; }
 .empty { color: #526979; text-align: center; margin: 0; padding: 3rem 1rem; }
 .more { margin-top: 1rem; }
+.details { border: 1px solid #d5e0e7; border-radius: .75rem; background: white; margin-bottom: 1rem; padding: 1rem; }
+.details header, .details li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; }
+.details h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.details pre { margin-bottom: 0; padding: .8rem; background: #f0f5f7; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
+.details ul { list-style: none; margin: .75rem 0; padding: 0; }
+.details li { padding: .65rem 0; border-top: 1px solid #d5e0e7; overflow-wrap: anywhere; }
 
 @media (max-width: 46rem) {
   .layout { grid-template-columns: 1fr; }
