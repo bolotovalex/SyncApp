@@ -6,6 +6,40 @@ namespace PersonalDrive.Sync.Tests;
 public sealed class WindowsRootedSyncFilesTests
 {
     [TestMethod]
+    public async Task IncomingMoveRejectsOccupiedDestinationAndSurvivesRetry()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Windows publication is platform-specific.");
+            return;
+        }
+        var root = Directory.CreateTempSubdirectory("personal-drive-incoming-move-");
+        try
+        {
+            var files = new WindowsRootedSyncFiles();
+            var job = new JobIdentity(Guid.NewGuid(), "server", "team", "", root.FullName);
+            var source = Path.Combine(root.FullName, "old");
+            var target = Path.Combine(root.FullName, "new");
+            const string digest = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
+            await File.WriteAllTextAsync(source, "abc");
+            await File.WriteAllTextAsync(target, "local edit");
+            await Assert.ThrowsExactlyAsync<IOException>(async () =>
+            {
+                if (OperatingSystem.IsWindows())
+                    await files.MoveAsync(job, "old", "new", digest, default);
+            });
+            Assert.AreEqual("abc", await File.ReadAllTextAsync(source));
+            Assert.AreEqual("local edit", await File.ReadAllTextAsync(target));
+            File.Move(target, target + ".saved");
+            await files.MoveAsync(job, "old", "new", digest, default);
+            await files.MoveAsync(job, "old", "new", digest, default);
+            Assert.IsFalse(File.Exists(source));
+            Assert.AreEqual("abc", await File.ReadAllTextAsync(target));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [TestMethod]
     public async Task PublishesVerifiedBytesAndPreservesConcurrentEdits()
     {
         if (!OperatingSystem.IsWindows())

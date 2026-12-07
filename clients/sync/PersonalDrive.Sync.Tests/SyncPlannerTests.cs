@@ -68,4 +68,20 @@ public sealed class SyncPlannerTests
         Assert.AreEqual(SyncConflictKind.ConcurrentChange, edited.Conflicts.Single().Kind);
         Assert.IsFalse(edited.Operations.Any(operation => operation.Kind == SyncOperationKind.MoveRemote));
     }
+
+    [TestMethod]
+    public void RemoteRenameReusesOnlyUnchangedLocalBytes()
+    {
+        LocalSyncEntry[] local = [new("old", false, "same")];
+        SnapshotEntry[] remote = [File("new", "r2", "same")];
+        FileBaseline[] prior = [new("old", "same", "r1")];
+        var move = SyncPlanner.Plan(SyncDirection.DownloadOnly, local, remote, prior, [], false).Operations.Single();
+        Assert.AreEqual(SyncOperationKind.MoveLocal, move.Kind);
+        Assert.AreEqual("old", move.Path);
+        Assert.AreEqual("new", move.DestinationPath);
+        Assert.AreEqual("r2", move.RemoteRevision);
+        var edited = SyncPlanner.Plan(SyncDirection.TwoWay, [new("old", false, "different")], remote, prior, [], false);
+        Assert.AreEqual(SyncConflictKind.ConcurrentChange, edited.Conflicts.Single().Kind);
+        Assert.AreEqual(SyncOperationKind.Download, edited.Operations.Single().Kind);
+    }
 }

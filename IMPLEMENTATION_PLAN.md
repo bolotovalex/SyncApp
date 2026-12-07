@@ -356,3 +356,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - A unique and unchanged regular-file rename in a two-way or upload-only job now uses a conditional server move. The queue retains both paths and its stable key across restart, suppresses overlapping work, and records the retired source and new destination together.
 - All twenty-eight Windows tests passed. The wire test uses a test HTTP handler and a real Windows filesystem. Incoming rename optimization, folder rename detection and real-server acceptance remain open.
+
+### M4 inbound file renames — 2026-12-07
+
+- A unique and unchanged server-side regular-file rename is applied as a local Windows file-handle rename. The queue retains both paths and the destination revision. Changed source contents or an occupied destination preserve the existing files. A verified destination can acknowledge an interrupted rename on retry.
+- All thirty Windows tests passed, including move detection, local edit protection, no-replace publication and retry. Folder rename detection and real-server two-client acceptance remain open.

@@ -42,6 +42,27 @@ public sealed class WindowsRootedSyncFiles : IRootedSyncFiles
         return Task.FromResult<Stream>(new FileStream(handle, FileAccess.Read));
     }
 
+    public async Task MoveAsync(JobIdentity job, string source, string destination, string expectedFingerprint,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("A local synchronization move must use distinct paths.");
+        using var origin = Scope.ForPath(job, source);
+        using var target = Scope.ForPath(job, destination);
+        using var current = OpenObject(origin.Path, Read | Delete, OpenExisting, directory: false);
+        if (current is null)
+        {
+            using var published = OpenObject(target.Path, Read, OpenExisting, directory: false);
+            if (published is not null && await FingerprintAsync(published, cancellationToken).ConfigureAwait(false) == expectedFingerprint)
+                return;
+            throw new IOException("The local move source is unavailable.");
+        }
+        if (await FingerprintAsync(current, cancellationToken).ConfigureAwait(false) != expectedFingerprint)
+            throw new IOException("The local move source changed.");
+        cancellationToken.ThrowIfCancellationRequested();
+        Rename(current, target.Path);
+    }
+
     public Task<Stream> OpenDownloadStagingAsync(JobIdentity job, Guid operation, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

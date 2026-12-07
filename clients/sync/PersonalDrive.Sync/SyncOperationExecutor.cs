@@ -6,6 +6,7 @@ namespace PersonalDrive.Sync;
 public interface IRootedSyncFiles
 {
     Task VerifyAsync(JobIdentity job, string path, string? expectedFingerprint, CancellationToken cancellationToken);
+    Task MoveAsync(JobIdentity job, string source, string destination, string expectedFingerprint, CancellationToken cancellationToken);
     Task<Stream> OpenReadAsync(JobIdentity job, string path, CancellationToken cancellationToken);
     Task<Stream> OpenDownloadStagingAsync(JobIdentity job, Guid operation, CancellationToken cancellationToken);
     Task PublishDownloadAsync(JobIdentity job, Guid operation, string path, string? expectedFingerprint,
@@ -81,6 +82,12 @@ public sealed class SyncOperationExecutor(SyncJournalClient transport, SyncTrans
                 if (moved.Digest != fingerprint)
                     throw new InvalidDataException("The moved revision does not match the observed contents.");
                 return new(destination, fingerprint, Require(moved.Revision));
+            case SyncOperationKind.MoveLocal:
+                var localDestination = Require(operation.DestinationPath);
+                var expected = Require(fingerprint);
+                var destinationRevision = Require(revision);
+                await files.MoveAsync(job, path, localDestination, expected, cancellationToken).ConfigureAwait(false);
+                return new(localDestination, expected, destinationRevision);
             default:
                 throw new InvalidOperationException("Unknown synchronization operation.");
         }
