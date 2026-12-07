@@ -38,6 +38,10 @@ func (s *state) downloadFolderArchive(w http.ResponseWriter, r *http.Request) {
 		sendReply(w, reply{status, nil}, err)
 		return
 	}
+	s.sendFolderArchive(w, r, relative, entries)
+}
+
+func (s *state) sendFolderArchive(w http.ResponseWriter, r *http.Request, relative string, entries []treeEntry) {
 	select {
 	case s.storage.indexing <- struct{}{}:
 		defer func() { <-s.storage.indexing }()
@@ -51,7 +55,7 @@ func (s *state) downloadFolderArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var data bytes.Buffer
-	if err := s.storage.writeFolderArchive(ctx, &data, name, entries); err != nil {
+	if err := s.storage.writeFolderArchive(r.Context(), &data, name, entries); err != nil {
 		sendReply(w, reply{}, err)
 		return
 	}
@@ -82,8 +86,12 @@ func (s *state) archiveEntries(ctx context.Context, token, resource, relative, m
 	if status != http.StatusOK || err != nil {
 		return nil, status, err
 	}
+	return archiveEntriesForPath(ctx, tx, resource, relative, match)
+}
+
+func archiveEntriesForPath(ctx context.Context, tx *sql.Tx, resource, relative, match string) ([]treeEntry, int, error) {
 	var revision string
-	err = tx.QueryRowContext(ctx, "SELECT revision FROM folder_revisions WHERE resource=? AND path=?", resource, relative).Scan(&revision)
+	err := tx.QueryRowContext(ctx, "SELECT revision FROM folder_revisions WHERE resource=? AND path=?", resource, relative).Scan(&revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, http.StatusNotFound, nil
 	}

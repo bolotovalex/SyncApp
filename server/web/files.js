@@ -26,6 +26,8 @@ const languages = {
     journalDays: 'Sync retention days', unlimited: 'Leave blank to keep trash indefinitely.',
     invite: 'Create invitation', invitation: 'Invitation code', register: 'Register with invitation', registered: 'Account created. Sign in.',
     saved: 'Saved.',
+    links: 'Public links', share: 'Create public link', sharePassword: 'Link password (optional)', shareDays: 'Expires after days (optional)',
+    copyLink: 'Copy link', linkCopied: 'Link copied.', sharedDownload: 'Shared download', protected: 'Password protected',
   },
   ru: {
     files: 'Файлы', signIn: 'Войти', signOut: 'Выйти', username: 'Имя пользователя', password: 'Пароль',
@@ -49,6 +51,9 @@ const languages = {
     journalDays: 'Срок хранения журнала, дни', unlimited: 'Оставьте поле пустым, чтобы хранить корзину бессрочно.',
     invite: 'Создать приглашение', invitation: 'Код приглашения', register: 'Регистрация по приглашению', registered: 'Учётная запись создана. Войдите.',
     saved: 'Сохранено.',
+    links: 'Публичные ссылки', share: 'Создать публичную ссылку', sharePassword: 'Пароль ссылки (необязательно)',
+    shareDays: 'Срок действия, дней (необязательно)', copyLink: 'Копировать ссылку', linkCopied: 'Ссылка скопирована.',
+    sharedDownload: 'Скачивание по ссылке', protected: 'Защищено паролем',
   },
 };
 
@@ -58,7 +63,55 @@ const match = revision => ({ 'If-Match': '"' + revision + '"' });
 const absent = { 'If-None-Match': '*' };
 const json = value => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
 
-createApp({
+function saveDownload(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+if (location.pathname.startsWith('/share/')) {
+  createApp({
+    setup() {
+      const russian = new URLSearchParams(location.search).get('lang') === 'ru';
+      const captions = languages[russian ? 'ru' : 'en'];
+      document.documentElement.lang = russian ? 'ru' : 'en';
+      const error = ref('');
+      const busy = ref(false);
+      async function downloadShared(event) {
+        event.preventDefault();
+        if (busy.value) return;
+        const password = new FormData(event.target).get('password');
+        error.value = '';
+        busy.value = true;
+        try {
+          const token = location.pathname.split('/').at(-1);
+          const response = await fetch('/api/v1/public-links/download/' + encode(token), {
+            method: 'POST', ...json({ password }), cache: 'no-store', credentials: 'omit', redirect: 'error',
+          });
+          if (!response.ok) throw new Error(response.status === 401 ? captions.denied : captions.failed);
+          const disposition = response.headers.get('Content-Disposition') || '';
+          const encoded = /filename\*=utf-8''([^;]+)/i.exec(disposition)?.[1];
+          const plain = /filename="([^"]*)"|filename=([^;]+)/i.exec(disposition);
+          const name = encoded ? decodeURIComponent(encoded) : plain?.[1] || plain?.[2] || 'download';
+          saveDownload(await response.blob(), name);
+        } catch (failure) {
+          error.value = failure instanceof TypeError ? captions.failed : failure.message;
+        } finally { busy.value = false; }
+      }
+      return () => h('main', { class: 'login' }, [
+        h('h1', captions.sharedDownload),
+        error.value ? h('p', { class: 'error', role: 'alert' }, error.value) : null,
+        h('form', { onSubmit: downloadShared }, [
+          h('label', [h('span', captions.sharePassword), h('input', { name: 'password', type: 'password', autocomplete: 'off' })]),
+          h('button', { type: 'submit', class: 'primary', disabled: busy.value }, captions.download),
+        ]),
+      ]);
+    },
+  }).mount('#app');
+} else createApp({
   setup() {
     const language = ref(new URLSearchParams(location.search).get('lang') === 'ru' ? 'ru' : 'en');
     const t = key => languages[language.value][key];
@@ -229,15 +282,6 @@ createApp({
       });
     }
 
-    function saveDownload(blob, name) {
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
-
     async function openTrash() {
       const entries = await (await request('/api/v1/storage-trash/' + encode(active.value.id))).json();
       panel.value = { title: t('trash'), entries };
@@ -266,6 +310,29 @@ createApp({
       const entries = await (await request('/api/v1/auth/devices')).json();
       panel.value = { title: t('devices'), devices: entries };
       restore.value = null;
+    }
+
+    async function openLinks() {
+      const entries = await (await request('/api/v1/storage-links')).json();
+      panel.value = { title: t('links'), links: entries };
+      restore.value = null;
+    }
+
+    function createLink(event) {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      const target = panel.value.share;
+      return act(async () => {
+        const body = json({
+          is_directory: target.is_directory,
+          password: data.get('password'),
+          expiry_days: data.get('expiry') ? Number(data.get('expiry')) : null,
+        });
+        const response = await request(pathURL('storage-links', active.value.id, [...path.value, target.name]),
+          { ...body, method: 'POST', headers: { ...body.headers, ...match(target.revision) } });
+        panel.value.url = new URL((await response.json()).url + '?lang=' + language.value, location.origin).href;
+        event.target.reset();
+      });
     }
 
     async function openSettings() {
@@ -399,6 +466,7 @@ createApp({
         h('div', { class: 'top-actions' }, [
           account.value?.admin ? h('a', { href: '/?lang=' + language.value }, t('admin')) : null,
           account.value ? button(t('devices'), () => act(openDevices)) : null,
+          account.value ? button(t('links'), () => act(openLinks)) : null,
           account.value?.admin ? button(t('settings'), () => act(openSettings)) : null,
           button(language.value === 'ru' ? 'English' : 'Русский', () => {
             language.value = language.value === 'en' ? 'ru' : 'en';
@@ -472,6 +540,29 @@ createApp({
                 await openDevices();
               })),
             ]))) : null,
+            panel.value.links ? (panel.value.links.length ? h('ul', panel.value.links.map(link => h('li', { key: link.id }, [
+              h('div', [h('strong', link.resource + ' / ' + link.path),
+                h('div', { class: 'muted' }, [
+                  link.protected ? t('protected') : '',
+                  link.expires ? ' · ' + new Intl.DateTimeFormat(language.value).format(link.expires * 1000) : '',
+                ])]),
+              button(t('revoke'), () => act(async () => {
+                await request('/api/v1/storage-links/' + encode(link.id), { method: 'DELETE' });
+                await openLinks();
+              })),
+            ]))) : h('p', t('noEntries'))) : null,
+            panel.value.share ? h('form', { class: 'editor', onSubmit: createLink }, [
+              field(t('sharePassword'), 'password', 'password', { autocomplete: 'new-password', minlength: 12, maxlength: 512 }),
+              field(t('shareDays'), 'expiry', 'number', { min: 1, max: 3650, step: 1 }),
+              h('button', { type: 'submit', class: 'primary', disabled: working.value }, t('share')),
+            ]) : null,
+            panel.value.url ? h('div', { class: 'editor' }, [
+              field(t('links'), 'public_url', 'url', { readonly: true, value: panel.value.url }),
+              button(t('copyLink'), () => act(async () => {
+                await navigator.clipboard.writeText(panel.value.url);
+                notice.value = t('linkCopied');
+              })),
+            ]) : null,
             panel.value.policies ? h('div', { class: 'settings-grid' }, [
               ...panel.value.policies.map(policy => h('form', { key: policy.url, onSubmit: event => savePolicy(event, policy) }, [
                 ...policy.fields.map(([label, name, value, min, max]) =>
@@ -527,6 +618,10 @@ createApp({
               h('td', { class: 'row-actions' }, [
                 button(t('download'), () => download(row)),
                 canPreview(row) ? button(t('preview'), () => act(() => openPreview(row))) : null,
+                active.value?.permission >= 3 ? button(t('share'), () => {
+                  panel.value = { title: t('share') + ' · ' + row.name, share: row };
+                  restore.value = null;
+                }) : null,
                 row.is_directory ? null : button(t('versions'), () => act(() => openVersions(row))),
                 active.value?.permission >= 2 ? button(t('rename'), () => { editor.value = { row }; }) : null,
                 active.value?.permission >= 2 && !row.is_directory ? button(t('replace'), () => chooseUpload(row)) : null,

@@ -417,3 +417,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Added device session listing and revocation, invitation creation and registration, and editing of version, trash and synchronization retention policies. The existing server authorization remains authoritative.
 - Headless Chrome with a test HTTP handler verified device revocation, policy loading and invitation display. JavaScript syntax checks passed.
+
+### M5 revision-bound public links — 2026-12-07
+
+- Added public file and folder links with random bearer tokens stored as digests, optional passwords and expiry, anonymous downloads, and creator revocation. Links require manage access when issued and while used. A file revision or folder subtree change makes its existing link unavailable. Passwords are submitted in the request body and checked under a separate rate limiter.
+- Added browser link creation, listing and revocation, and an isolated anonymous download form. Chrome with a test HTTP handler verified revision-checked creation and credential-free access from the share page. Linux-targeted Go vet and test binary compilation passed.
+- Fixed the C# upload and move outcome contract to read the server's blake3 field. Thirty-six Windows tests passed and the real-server scenario was skipped.

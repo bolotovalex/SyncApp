@@ -13,6 +13,7 @@ var webFiles embed.FS
 
 func webFileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /files", serveWebAsset("index.html", "text/html; charset=utf-8"))
+	mux.HandleFunc("GET /share/{token}", serveWebAsset("index.html", "text/html; charset=utf-8"))
 	for _, file := range []struct{ name, media string }{
 		{"files.css", "text/css; charset=utf-8"},
 		{"files.js", "text/javascript; charset=utf-8"},
