@@ -366,3 +366,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Recognizes unique matching trees, including empty directories, in eligible directions. A changed, excluded or incomplete tree stays out of automatic directory moves. The durable queue retains the tree manifest and both paths. Outbound moves use the server subtree revision; incoming moves verify the full local tree and publish by Windows file handle without replacing a destination.
 - All thirty-three Windows tests passed, including tree detection, unexpected-child rejection, retry and the outbound M3 contract through a test HTTP handler.
+
+### M4 real-server directory move acceptance scenario — 2026-12-07
+
+- Added a Windows acceptance test with independent device sessions, SQLite databases and job roots. It uploads a complete tree, downloads it through another client, then verifies a conditional directory move and preservation of empty folders without a block transfer.
+- To enable the RealServer test category, use a disposable loopback HTTPS deployment with a trusted certificate, a shared resource named acceptance, and write grants for both device sessions. Supply PERSONAL_DRIVE_ACCEPTANCE_URL and PERSONAL_DRIVE_ACCEPTANCE_TOKEN_A/B. The scenario creates a uniquely named folder in the disposable resource.
+- Thirty-three Windows tests passed and the real-server scenario was skipped. Docker Desktop remained in starting state. The M4 two-client gate remains open.

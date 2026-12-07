@@ -66,7 +66,7 @@ internal static class DirectoryMovePlanner
             {
                 if (tree.Any(item => reference[item.Path].Count() != 1 ||
                     reference[item.Path].Single().Path != item.Path ||
-                    (outbound ? item.Stale || reference[item.Path].Single().RemoteRevision != item.Revision
+                    (outbound ? item.Stale || (!item.Directory && reference[item.Path].Single().RemoteRevision != item.Revision)
                         : reference[item.Path].Single().LocalFingerprint != item.Fingerprint)) ||
                     baselines.Any(item => Below(item.Path, root, comparer) && item.LocalFingerprint is not null &&
                         item.RemoteRevision is not null && !tree.Any(entry => entry.Path == item.Path)))

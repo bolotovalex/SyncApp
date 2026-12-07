@@ -18,6 +18,14 @@ public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient ser
         var remote = RelativeEntries(job, view.Entries);
         var pending = state.ReadQueue(job.Id, int.MaxValue);
         var baselines = state.ReadBaselines(job.Id);
+        var pathComparer = caseSensitivePaths ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        var localPaths = local.Entries.Select(entry => entry.Path).ToHashSet(pathComparer);
+        if (direction is SyncDirection.TwoWay or SyncDirection.UploadOnly &&
+            remote.Any(entry => entry.RevisionStale && !localPaths.Contains(entry.Path)))
+        {
+            view = await ReadSnapshotAsync(job.Resource, cancellationToken).ConfigureAwait(false);
+            remote = RelativeEntries(job, view.Entries);
+        }
         var plan = SyncPlanner.Plan(direction, local.Entries, remote, baselines, pending, caseSensitivePaths, local.Unavailable, IsExcluded);
         var staleDirectories = remote.Where(entry => entry.RevisionStale).Select(entry => entry.Path).ToHashSet(StringComparer.Ordinal);
         if (plan.Operations.Any(operation => operation.Kind == SyncOperationKind.DeleteRemoteDirectory &&
