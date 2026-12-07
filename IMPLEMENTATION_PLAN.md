@@ -9,7 +9,7 @@ Inspect the repository and acceptance evidence before changing milestone status.
 | M2 Durable storage | M1 | DONE |
 | M3 Sync protocol | M2 | DONE |
 | M4 Portable sync engine | M3 | IN PROGRESS |
-| M5 Web client | M2, M3 | NOT STARTED |
+| M5 Web client | M2, M3 | IN PROGRESS |
 | M6 Windows client | M4 | NOT STARTED |
 | M7 Stage 1 release | M5, M6 | NOT STARTED |
 | M8 Android | M7 | NOT STARTED |
@@ -392,3 +392,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Added a PowerShell runner that provisions a disposable loopback Docker server and distinct device sessions. TLS is verified against the exported fixture CA without modifying system trust. The fixture uses uniquely named containers and volumes.
 - The acceptance runner stopped before provisioning because Docker Engine was unavailable. Docker Desktop's normal restart timed out while stopping processes. All thirty-six Windows tests outside the real-server category passed.
+
+### M5 embedded file workspace — 2026-12-07
+
+- Added a bilingual Vue file workspace at /files, served by the Go binary with a locally embedded Vue 3.5.47 runtime and MIT notice. Browser sessions keep bearer credentials in memory. The workspace lists granted resources and supports browsing, paginated listings, upload, download, conditional replacement, dir creation, rename and deletion to trash. The existing administrative status page links to it.
+- Node syntax checks, Linux-targeted Go vet and test binary compilation passed. Headless Chrome exercised Russian sign-in, listing, a revision-checked delete and conflict feedback under the embedded content policy with a test HTTP handler. Real-server browser acceptance remains open.

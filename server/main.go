@@ -81,6 +81,7 @@ func routes(s *state) http.Handler {
 		_, _ = io.WriteString(w, "{\"status\":\"ok\"}\n")
 	})
 	mux.HandleFunc("GET /{$}", dashboard(s))
+	webFileRoutes(mux)
 	s.identityRoutes(mux)
 	if s.storage != nil {
 		s.storageRoutes(mux)

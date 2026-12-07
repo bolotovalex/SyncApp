@@ -4,6 +4,7 @@ ENV CGO_ENABLED=0
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go dashboard.html ./
+COPY web ./web
 RUN test -z "$(gofmt -l *.go)" \
     && go vet -mod=readonly ./... \
     && go test -mod=readonly -v ./... \

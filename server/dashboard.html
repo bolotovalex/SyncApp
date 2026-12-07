@@ -23,6 +23,7 @@
       <h1>Personal Drive</h1>
       {{if .Russian}}<a lang="en" href="/?lang=en">English</a>{{else}}<a lang="ru" href="/?lang=ru">Русский</a>{{end}}
     </header>
+    <p><a href="/files{{if .Russian}}?lang=ru{{end}}">{{if .Russian}}Открыть файлы{{else}}Open files{{end}}</a></p>
     <dl>
       <dt>{{if .Russian}}Состояние сервера{{else}}Server status{{end}}</dt>
       <dd>{{if .Russian}}Работает{{else}}Online{{end}}</dd>

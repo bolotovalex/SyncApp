@@ -1,0 +1,74 @@
+:root {
+  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  color: #172639;
+  background: #eaf0f4;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 20rem; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: wait; opacity: .6; }
+button, input:not([type="file"]) { border: 1px solid #bacbd8; border-radius: .55rem; }
+button { background: white; color: #173853; padding: .5rem .75rem; }
+button:hover:enabled { background: #eef5fa; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid #027879; outline-offset: 3px; }
+a { color: #0c6070; }
+h1 { margin: .4rem 0 0; font-size: clamp(1.7rem, 3vw, 2.45rem); overflow-wrap: anywhere; }
+.primary { background: #125b64; border-color: #125b64; color: white; }
+.primary:hover:enabled { background: #0d484f; }
+.topbar {
+  display: flex;
+  min-height: 4.25rem;
+  padding: .75rem clamp(1rem, 3vw, 2.5rem);
+  justify-content: space-between;
+  align-items: center;
+  gap: .75rem;
+  background: #102b3c;
+  color: white;
+}
+.brand { display: inline-flex; gap: .65rem; align-items: center; color: white; text-decoration: none; font-weight: 700; }
+.brand-icon { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .55rem; background: #88ded4; color: #133846; }
+.top-actions, .toolbar, .editor, .crumbs, .crumbs span { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.top-actions a { color: #d3f0ed; }
+.top-actions button { background: #173e50; color: white; border-color: #4a6373; }
+.top-actions button:hover:enabled { background: #285466; }
+.login { width: min(28rem, calc(100% - 2rem)); margin: clamp(1.5rem, 8vh, 6rem) auto; padding: 2rem; background: white; border-radius: 1rem; box-shadow: 0 16px 48px #12334622; }
+.login form { display: grid; gap: 1rem; margin-top: 1.5rem; }
+label { display: grid; gap: .3rem; font-weight: 600; }
+input:not([type="file"]) { width: 100%; padding: .65rem; color: #172639; background: white; }
+.layout { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); min-height: calc(100vh - 4.25rem); }
+aside { background: #f0f5f7; border-right: 1px solid #cfdae2; padding: 1.25rem .75rem; }
+aside nav { display: grid; gap: .35rem; }
+.resource { text-align: left; overflow-wrap: anywhere; border-color: transparent; background: transparent; }
+.resource[aria-current] { background: #d2eae8; color: #163d49; font-weight: 700; }
+.account { border-top: 1px solid #cedce4; margin: 1.5rem .5rem 0; padding: .85rem 0; overflow-wrap: anywhere; color: #445e6f; }
+.content { min-width: 0; padding: clamp(1rem, 3vw, 2.5rem); background: #fbfcfd; }
+.content-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.2rem; }
+.crumbs button, .item-name { border-color: transparent; background: transparent; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.crumbs button { padding: .2rem .3rem; }
+.editor { margin-bottom: 1rem; align-items: flex-end; }
+.editor label { flex: 1 1 12rem; }
+.error { border: 1px solid #de9699; border-radius: .5rem; color: #852d34; background: #fff3f3; padding: .75rem; }
+.listing { overflow: auto; border: 1px solid #d5e0e7; border-radius: .75rem; background: white; }
+table { border-collapse: collapse; width: 100%; text-align: left; }
+th { background: #eef4f7; font-weight: 700; }
+td, th { padding: .7rem .75rem; border-bottom: 1px solid #e6edf2; }
+td:first-child { min-width: 11rem; }
+tr:last-child td { border-bottom: 0; }
+.item-icon { color: #357982; display: inline-block; vertical-align: middle; }
+.item-icon.directory { color: #87601f; }
+.item-name { max-width: calc(100% - 1.25rem); vertical-align: middle; }
+.muted { color: #526979; white-space: nowrap; }
+.row-actions button { font-size: .86rem; padding: .32rem .48rem; margin: .12rem; }
+.empty { color: #526979; text-align: center; margin: 0; padding: 3rem 1rem; }
+.more { margin-top: 1rem; }
+
+@media (max-width: 46rem) {
+  .layout { grid-template-columns: 1fr; }
+  aside { border-right: 0; border-bottom: 1px solid #cfdae2; padding: .55rem .75rem; }
+  aside nav { display: flex; flex-wrap: wrap; }
+  .account { display: none; }
+  .topbar { flex-wrap: wrap; }
+}
