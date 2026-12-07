@@ -402,3 +402,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Added a resource-authorized version listing for retained files. The browser lists trash and history, downloads historical revisions, and restores a copy to an explicitly absent destination using the existing recovery endpoints. Small text previews render as plain text.
 - Linux-targeted Go vet and test binary compilation passed. Headless Chrome with a test HTTP handler verified the trash and history panels and a restore conflict using If-None-Match.
+
+### M5 filename search and folder upload — 2026-12-07
+
+- Added resource-wide filename search using the paginated, consistent M3 snapshot. Added browser directory uploads that create ancestor folders before uploading files, enforce expected-absent conditions and report partial results after a conflict.
+- Headless Chrome with a test HTTP handler verified case-insensitive search, nested upload order and expected-absent conditions. The browser directory picker supplies nonempty folder paths; empty folders can be created through the file workspace.

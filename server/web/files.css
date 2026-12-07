@@ -70,6 +70,8 @@ tr:last-child td { border-bottom: 0; }
 .details pre { margin-bottom: 0; padding: .8rem; background: #f0f5f7; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
 .details ul { list-style: none; margin: .75rem 0; padding: 0; }
 .details li { padding: .65rem 0; border-top: 1px solid #d5e0e7; overflow-wrap: anywhere; }
+.file-search { display: flex; gap: .5rem; max-width: 35rem; margin-bottom: 1rem; }
+.file-search button { flex-shrink: 0; }
 
 @media (max-width: 46rem) {
   .layout { grid-template-columns: 1fr; }

@@ -19,6 +19,8 @@ const languages = {
     trash: 'Trash', versions: 'Versions', restore: 'Restore a copy', current: 'Current version',
     date: 'Date', close: 'Close', destination: 'Restore to (relative path from the resource root)',
     noEntries: 'No entries.', preview: 'Preview',
+    search: 'Search by name', searchResults: 'Search results', uploadFolder: 'Upload folder',
+    partialUpload: 'Folder upload stopped. Files already uploaded remain in the destination.',
   },
   ru: {
     files: 'Файлы', signIn: 'Войти', signOut: 'Выйти', username: 'Имя пользователя', password: 'Пароль',
@@ -35,6 +37,8 @@ const languages = {
     trash: 'Корзина', versions: 'Версии', restore: 'Восстановить копию', current: 'Текущая версия',
     date: 'Дата', close: 'Закрыть', destination: 'Путь восстановления от корня ресурса',
     noEntries: 'Нет записей.', preview: 'Просмотр',
+    search: 'Поиск по имени', searchResults: 'Результаты поиска', uploadFolder: 'Загрузить папку',
+    partialUpload: 'Загрузка папки остановлена. Уже загруженные файлы остались в папке назначения.',
   },
 };
 
@@ -63,6 +67,7 @@ createApp({
     const panel = ref(null);
     const restore = ref(null);
     const uploadInput = ref(null);
+    const folderInput = ref(null);
     let uploadTarget = null;
 
     async function request(url, options = {}) {
@@ -239,6 +244,72 @@ createApp({
       });
     }
 
+    async function search(event) {
+      event.preventDefault();
+      const query = new FormData(event.target).get('query').trim().toLocaleLowerCase(language.value);
+      if (!query) return;
+      await act(async () => {
+        const entries = [];
+        const seen = new Set();
+        const base = '/api/v1/sync/snapshot/' + encode(active.value.id) + '?limit=500';
+        let cursor = '';
+        do {
+          const page = await (await request(base + (cursor ? '&cursor=' + encode(cursor) : ''))).json();
+          for (const entry of page.entries) {
+            if (entry.path.split('/').at(-1).toLocaleLowerCase(language.value).includes(query)) {
+              entries.push({ ...entry, is_directory: entry.directory });
+              if (entries.length === 100) break;
+            }
+          }
+          cursor = page.next || '';
+          if (cursor && seen.has(cursor)) throw new Error(t('failed'));
+          seen.add(cursor);
+        } while (cursor && entries.length < 100);
+        panel.value = { title: t('searchResults'), entries, search: true };
+        restore.value = null;
+      });
+    }
+
+    function uploadFolder(event) {
+      const files = Array.from(event.target.files);
+      event.target.value = '';
+      if (!files.length) return;
+      const resource = active.value.id;
+      const destination = [...path.value];
+      const directories = new Map();
+      const items = files.map(file => {
+        const parts = file.webkitRelativePath.split('/');
+        if (parts.length < 2 || parts.some(part => !part || part === '.' || part === '..' || /[\\\0]/.test(part)))
+          return null;
+        for (let depth = 1; depth < parts.length; depth++) {
+          const directory = parts.slice(0, depth);
+          directories.set(directory.join('/'), directory);
+        }
+        return { parts, file };
+      });
+      if (items.some(item => item === null)) {
+        error.value = t('invalid');
+        return;
+      }
+      void act(async () => {
+        let created = false;
+        try {
+          for (const directory of [...directories.values()].sort((left, right) => left.length - right.length)) {
+            await request(pathURL('storage-folders', resource, [...destination, ...directory]), { method: 'PUT', headers: absent });
+            created = true;
+          }
+          for (const item of items) {
+            await request(pathURL('storage', resource, [...destination, ...item.parts]),
+              { method: 'PUT', headers: absent, body: item.file });
+          }
+        } catch (failure) {
+          if (created) throw new Error(t('partialUpload') + ' ' + failure.message);
+          throw failure;
+        }
+        await navigate(active.value, path.value);
+      });
+    }
+
     const button = (text, click, attrs = {}) => h('button', { type: 'button', disabled: working.value, onClick: click, ...attrs }, text);
     const field = (label, name, type, attrs) => h('label', [h('span', label), h('input', { name, type, ...attrs })]);
     const message = () => error.value ? h('p', { class: 'error', role: 'alert' }, error.value) : null;
@@ -296,8 +367,14 @@ createApp({
               button(t('trash'), () => act(openTrash)),
               active.value?.permission >= 2 ? button(t('newFolder'), () => { editor.value = { row: null }; }) : null,
               active.value?.permission >= 2 ? button(t('upload'), () => chooseUpload(), { class: 'primary' }) : null,
+              active.value?.permission >= 2 ? button(t('uploadFolder'), () => folderInput.value.click()) : null,
               h('input', { type: 'file', hidden: true, ref: uploadInput, onChange: uploadFile }),
+              h('input', { type: 'file', hidden: true, webkitdirectory: '', multiple: true, ref: folderInput, onChange: uploadFolder }),
             ]),
+          ]),
+          h('form', { class: 'file-search', role: 'search', onSubmit: search }, [
+            h('input', { name: 'query', type: 'search', required: true, 'aria-label': t('search'), placeholder: t('search') }),
+            h('button', { type: 'submit', disabled: working.value }, t('search')),
           ]),
           message(),
           panel.value ? h('section', { class: 'details', 'aria-label': panel.value.title }, [
@@ -316,7 +393,9 @@ createApp({
               ]),
               h('div', { class: 'row-actions' }, [
                 entry.is_directory ? null : button(t('download'), () => downloadRevision(entry.path.split('/'), entry.revision)),
-                active.value?.permission >= 2 ? button(t('restore'), () => { restore.value = entry; }) : null,
+                panel.value.search && entry.is_directory
+                  ? button(t('folder'), () => act(() => navigate(active.value, entry.path.split('/')))) : null,
+                !panel.value.search && active.value?.permission >= 2 ? button(t('restore'), () => { restore.value = entry; }) : null,
               ]),
             ]))) : null,
             restore.value ? h('form', { class: 'editor', key: restore.value.revision, onSubmit: restoreEntry }, [
