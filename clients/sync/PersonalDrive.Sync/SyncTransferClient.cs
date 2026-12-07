@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace PersonalDrive.Sync;
 
-public sealed record TransferredRevision(string Revision, string Digest, long Size);
+public sealed record TransferredRevision(string Revision, [property: JsonPropertyName("blake3")] string Digest, long Size);
 
 public sealed class SyncTransferClient(SyncJournalClient transport)
 {

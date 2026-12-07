@@ -452,10 +452,10 @@ components:
     Digest: {type: string, pattern: '^[0-9a-f]{64}$'}
     Revision:
       type: object
-      required: [revision, digest, size]
+      required: [revision, blake3, size]
       properties:
         revision: {type: string}
-        digest: {$ref: '#/components/schemas/Digest'}
+        blake3: {$ref: '#/components/schemas/Digest'}
         size: {type: integer, format: int64, minimum: 0}
     SnapshotEntry:
       type: object

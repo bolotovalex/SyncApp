@@ -47,7 +47,7 @@ public sealed class SyncJobRunnerTests
                 Assert.AreEqual($"/api/v1/{endpoint}/team/remote/old", request.RequestUri!.AbsolutePath);
                 Assert.AreEqual("\"r1\"", request.Headers.GetValues("If-Match").Single());
                 Assert.AreEqual(operation.IdempotencyKey, request.Headers.GetValues("Idempotency-Key").Single());
-                var response = Json(directory ? """{"revision":"r2"}""" : $$"""{"revision":"r2","digest":"{{digest}}","size":3}""");
+                var response = Json(directory ? """{"revision":"r2"}""" : $$"""{"revision":"r2","blake3":"{{digest}}","size":3}""");
                 response.StatusCode = HttpStatusCode.Created;
                 return response;
             }));

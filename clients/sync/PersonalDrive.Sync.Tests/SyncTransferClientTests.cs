@@ -15,7 +15,7 @@ public sealed class SyncTransferClientTests
         var id = Guid.NewGuid();
         var operation = new QueuedOperation(id, SyncOperationKind.Upload, "file", null, Digest);
         var upload = "/api/v1/sync/uploads/" + id.ToString("N");
-        var outcome = $$"""{"revision":"r1","digest":"{{Digest}}","size":3}""";
+        var outcome = $$"""{"revision":"r1","blake3":"{{Digest}}","size":3}""";
         var calls = 0;
         using var client = new HttpClient(new Stub(async request =>
         {
