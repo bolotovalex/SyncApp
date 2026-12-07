@@ -377,3 +377,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Plans recursive deletion only when every surviving descendant matches the synchronized baseline. Unobserved, edited and excluded descendants protect the tree. Backup mode preserves deletions locally. Outbound deletion sends the server subtree revision and an idempotency key. Windows retires a verified local tree into recovery staging, verifies again after retirement, and recognizes a verified retry.
 - Thirty-four Windows tests passed. The opt-in real-server scenario was skipped while Docker Desktop remained in starting state.
+
+### M4 automatic signal monitoring — 2026-12-07
+
+- Connected on-change jobs to local notifications and authenticated WSS hints, with debounce, bounded coalescing, reconnect delays and periodic reconciliation. Scheduled jobs receive timer signals only; manual jobs do not start a monitor. Notifications carry no state and the runner still replays durable journal data.
+- Thirty-six Windows tests passed and the real-server scenario was skipped. Docker Desktop remained in starting state; its VM API proxy reported timeouts on docker.raw.sock.

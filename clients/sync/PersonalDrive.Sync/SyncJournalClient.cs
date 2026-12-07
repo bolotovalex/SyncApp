@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.WebSockets;
 using System.Text.Json.Serialization;
 
 namespace PersonalDrive.Sync;
@@ -109,6 +110,38 @@ public sealed class SyncJournalClient
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<WebSocket> ConnectEventsAsync(string resource, CancellationToken cancellationToken)
+    {
+        if (!ValidEntry(resource, "resource") || resource.Contains('/'))
+            throw new ArgumentException("Invalid WebSocket resource.", nameof(resource));
+        var uri = new UriBuilder(server)
+        {
+            Scheme = "wss",
+            Path = "/api/v1/sync/events/" + Uri.EscapeDataString(resource),
+        }.Uri;
+        var token = await bearerToken(cancellationToken).ConfigureAwait(false);
+        ArgumentException.ThrowIfNullOrWhiteSpace(token);
+        var socket = new ClientWebSocket();
+        socket.Options.CollectHttpResponseDetails = true;
+        socket.Options.SetRequestHeader("Authorization", new AuthenticationHeaderValue("Bearer", token).ToString());
+        try
+        {
+            await socket.ConnectAsync(uri, client, cancellationToken).ConfigureAwait(false);
+            return socket;
+        }
+        catch (WebSocketException) when (socket.HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            var status = socket.HttpStatusCode;
+            socket.Dispose();
+            throw new SyncReadException(status);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     internal static bool ValidEntry(string? path, string? revision) =>
