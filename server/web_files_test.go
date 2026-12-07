@@ -1,7 +1,10 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"io"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -66,4 +69,62 @@ func TestEmbeddedFileManagerAndResourceAccess(t *testing.T) {
 		t.Fatalf("unexpected versions: %+v", versions)
 	}
 	identityRequest(t, h, "GET", "/api/v1/storage-versions/other/notes.txt", token, "", 403)
+
+	for _, directory := range []string{"folder", "folder/empty"} {
+		r := httptest.NewRequest("PUT", "/api/v1/storage-folders/personal:1/"+directory, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("If-None-Match", "*")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 201 {
+			t.Fatalf("create folder status %d", w.Code)
+		}
+	}
+	r := httptest.NewRequest("PUT", "/api/v1/storage/personal:1/folder/notes.txt", strings.NewReader("archived bytes"))
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("If-None-Match", "*")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 201 {
+		t.Fatalf("create archive file status %d", w.Code)
+	}
+	folder := identityJSON[map[string]string](t, identityRequest(t, h, "GET", "/api/v1/storage-folders/personal:1/folder", token, "", 200))
+	for _, condition := range []string{"stale", folder["revision"]} {
+		r = httptest.NewRequest("GET", "/api/v1/storage-archive/personal:1/folder", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("If-Match", strconv.Quote(condition))
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if condition == "stale" {
+			if w.Code != 409 {
+				t.Fatalf("stale archive status %d", w.Code)
+			}
+			continue
+		}
+		if w.Code != 200 || w.Header().Get("Content-Type") != "application/zip" {
+			t.Fatalf("archive status %d", w.Code)
+		}
+		archive, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		empty, err := archive.Open("folder/empty")
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := empty.Stat()
+		empty.Close()
+		if err != nil || !info.IsDir() {
+			t.Fatal("empty directory missing from archive")
+		}
+		file, err := archive.Open("folder/notes.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := io.ReadAll(file)
+		file.Close()
+		if err != nil || string(content) != "archived bytes" {
+			t.Fatal("archive did not contain the expected file")
+		}
+	}
 }

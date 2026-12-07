@@ -407,3 +407,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Added resource-wide filename search using the paginated, consistent M3 snapshot. Added browser directory uploads that create ancestor folders before uploading files, enforce expected-absent conditions and report partial results after a conflict.
 - Headless Chrome with a test HTTP handler verified case-insensitive search, nested upload order and expected-absent conditions. The browser directory picker supplies nonempty folder paths; empty folders can be created through the file workspace.
+
+### M5 verified folder downloads — 2026-12-07
+
+- Added bounded ZIP downloads for a selected folder revision. Archives preserve empty folders, reject unsafe member names, and verify BLAKE3 over the bytes included in the archive before sending it. The browser asks for the observed folder revision.
+- Linux-targeted Go vet and test binary compilation passed. Headless Chrome with a test HTTP handler verified the revision condition and conflict feedback. Docker Engine was unavailable for running the Linux archive integration test.

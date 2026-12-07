@@ -188,19 +188,30 @@ createApp({
     }
 
     function download(row) {
+      if (row.is_directory) {
+        return act(async () => {
+          const response = await request(pathURL('storage-archive', active.value.id, [...path.value, row.name]),
+            { headers: match(row.revision) });
+          saveDownload(await response.blob(), row.name + '.zip');
+        });
+      }
       return downloadRevision([...path.value, row.name], row.revision);
     }
 
     function downloadRevision(parts, selectedRevision) {
       return act(async () => {
         const response = await request(pathURL('storage', active.value.id, parts) + '?revision=' + encode(selectedRevision));
-        const url = URL.createObjectURL(await response.blob());
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = parts.at(-1);
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        saveDownload(await response.blob(), parts.at(-1));
       });
+    }
+
+    function saveDownload(blob, name) {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     async function openTrash() {
@@ -420,7 +431,7 @@ createApp({
               h('td', { class: 'muted' }, t(row.is_directory ? 'folder' : 'file')),
               h('td', { class: 'muted' }, row.size == null ? '—' : formatSize(row.size)),
               h('td', { class: 'row-actions' }, [
-                row.is_directory ? null : button(t('download'), () => download(row)),
+                button(t('download'), () => download(row)),
                 canPreview(row) ? button(t('preview'), () => act(() => openPreview(row))) : null,
                 row.is_directory ? null : button(t('versions'), () => act(() => openVersions(row))),
                 active.value?.permission >= 2 ? button(t('rename'), () => { editor.value = { row }; }) : null,
