@@ -5,14 +5,19 @@ using System.Text.Json.Serialization;
 
 namespace PersonalDrive.Sync;
 
-public sealed record SnapshotEntry(string Path, string Revision, [property: JsonRequired] bool Directory, string? Digest, long? Size);
+public sealed record SnapshotEntry(string Path, string Revision, [property: JsonRequired] bool Directory, string? Digest, long? Size)
+{
+    [JsonIgnore]
+    internal bool RevisionStale { get; init; }
+}
 
 public sealed record SnapshotPage(
     IReadOnlyList<SnapshotEntry> Entries,
     string? Next,
     [property: JsonPropertyName("journal_cursor")] string? JournalCursor);
 
-public sealed record JournalEntry(string Path, string Revision, [property: JsonRequired] bool Directory, string Kind);
+public sealed record JournalEntry(string Path, string Revision, [property: JsonRequired] bool Directory, string Kind,
+    string? Digest = null, long? Size = null);
 
 public sealed record JournalPage(
     IReadOnlyList<JournalEntry> Entries,
@@ -68,7 +73,9 @@ public sealed class SyncJournalClient
         var page = await ReadAsync<JournalPage>("journal", resource, cursor, limit, cancellationToken).ConfigureAwait(false);
         if (page.Entries is null || page.Entries.Count > limit || string.IsNullOrEmpty(page.Next) ||
             (page.HasMore && (page.Entries.Count == 0 || page.Next == cursor)) ||
-            page.Entries.Any(entry => entry is null || !ValidEntry(entry.Path, entry.Revision) || entry.Kind is not ("upsert" or "delete")))
+            page.Entries.Any(entry => entry is null || !ValidEntry(entry.Path, entry.Revision) || entry.Kind is not ("upsert" or "delete") ||
+                ((entry.Digest is not null || entry.Size is not null) &&
+                    (entry.Kind != "upsert" || entry.Directory || !ValidDigest(entry.Digest) || entry.Size is null or < 0))))
             throw new InvalidDataException("Invalid journal page.");
         return page;
     }

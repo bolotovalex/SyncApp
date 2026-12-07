@@ -73,6 +73,10 @@ func TestSyncSnapshotJournalAndExpiry(t *testing.T) {
 	if len(page.Entries) != 2 || page.Entries[0].Path != "a" || page.Entries[1].Path != "b" || !page.HasMore {
 		t.Fatal("journal ordering, filtering, or pagination failed")
 	}
+	if page.Entries[0].Digest == nil || *page.Entries[0].Digest != transferDigest([]byte("a")) ||
+		page.Entries[0].Size == nil || *page.Entries[0].Size != 1 {
+		t.Fatal("journal did not include retained file metadata")
+	}
 	tail := identityJSON[syncJournalPage](t, get(journal+page.Next, 200))
 	if len(tail.Entries) != 1 || tail.Entries[0].Path != "c" || tail.HasMore {
 		t.Fatal("journal continuation skipped or duplicated an entry")

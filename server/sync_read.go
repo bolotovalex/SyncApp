@@ -121,11 +121,13 @@ type syncEntry struct {
 }
 
 type syncChange struct {
-	Path      string `json:"path"`
-	Revision  string `json:"revision"`
-	Directory bool   `json:"directory"`
-	Kind      string `json:"kind"`
-	Sequence  int64  `json:"-"`
+	Path      string  `json:"path"`
+	Revision  string  `json:"revision"`
+	Directory bool    `json:"directory"`
+	Kind      string  `json:"kind"`
+	Sequence  int64   `json:"-"`
+	Digest    *string `json:"digest,omitempty"`
+	Size      *int64  `json:"size,omitempty"`
 }
 
 type syncSnapshotPage struct {
@@ -218,15 +220,17 @@ func readSnapshotPage(ctx context.Context, tx *sql.Tx, scope syncReadScope, reso
 
 func readJournalPage(ctx context.Context, tx *sql.Tx, scope syncReadScope, resource string, after int64, limit int) (syncJournalPage, error) {
 	page := syncJournalPage{Entries: []syncChange{}}
-	rows, err := tx.QueryContext(ctx, `SELECT path,revision,is_directory,kind,sequence FROM change_log
-		WHERE resource=? AND sequence>? ORDER BY sequence LIMIT ?`, resource, after, limit+1)
+	rows, err := tx.QueryContext(ctx, `SELECT c.path,c.revision,c.is_directory,c.kind,c.sequence,r.digest,r.size
+		FROM change_log c LEFT JOIN file_revisions r
+		ON c.kind='upsert' AND c.is_directory=0 AND c.revision=r.revision
+		WHERE c.resource=? AND c.sequence>? ORDER BY c.sequence LIMIT ?`, resource, after, limit+1)
 	if err != nil {
 		return page, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var change syncChange
-		if err := rows.Scan(&change.Path, &change.Revision, &change.Directory, &change.Kind, &change.Sequence); err != nil {
+		if err := rows.Scan(&change.Path, &change.Revision, &change.Directory, &change.Kind, &change.Sequence, &change.Digest, &change.Size); err != nil {
 			return page, err
 		}
 		page.Entries = append(page.Entries, change)

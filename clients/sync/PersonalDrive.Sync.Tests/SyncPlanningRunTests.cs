@@ -1,0 +1,73 @@
+using System.Net;
+using System.Text;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace PersonalDrive.Sync.Tests;
+
+[TestClass]
+public sealed class SyncPlanningRunTests
+{
+    [TestMethod]
+    public async Task ReplaysAfterRestartAndRebuildsAfterExpiry()
+    {
+        var root = Directory.CreateTempSubdirectory("personal-drive-replay-");
+        try
+        {
+            var db = Path.Combine(root.FullName, "state.sqlite");
+            var job = new JobIdentity(Guid.NewGuid(), "server", "team", "", "root");
+            const string digest = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
+            using var client = new HttpClient(new Stub([
+                ("/snapshot/", HttpStatusCode.OK, """{"entries":[],"journal_cursor":"initial"}"""),
+                ("cursor=initial", HttpStatusCode.OK, $$"""
+                    {"entries":[{"kind":"upsert","path":"new","revision":"r1","directory":false,"digest":"{{digest}}","size":3}],"next":"replayed","has_more":false}
+                    """),
+                ("cursor=replayed", HttpStatusCode.Gone, ""),
+                ("/snapshot/", HttpStatusCode.OK, """{"entries":[],"journal_cursor":"renewed"}"""),
+            ]));
+            var server = new SyncJournalClient(client, new("https://sync.example"), _ => ValueTask.FromResult("token"));
+            var roots = new SyncRootValidator(new Identity());
+            static bool Excluded(string _) => false;
+            var state = new SqliteSyncState(db);
+            var first = await new SyncPlanningRun(state, server, new EmptyScanner(), roots)
+                .PrepareAsync(job, SyncDirection.TwoWay, true, Excluded);
+            Assert.HasCount(0, first!.Operations);
+            state = new(db);
+            var resumed = new SyncPlanningRun(state, server, new EmptyScanner(), roots);
+            var change = await resumed.PrepareAsync(job, SyncDirection.TwoWay, true, Excluded);
+            var queued = change!.Operations.Single();
+            Assert.AreEqual("r1", queued.RemoteRevision);
+            Assert.AreEqual("replayed", state.ReadCheckpoint(job.Id).JournalCursor);
+            var refreshed = await resumed.PrepareAsync(job, SyncDirection.TwoWay, true, Excluded);
+            Assert.HasCount(0, refreshed!.Operations);
+            Assert.AreEqual(queued, state.ReadQueue(job.Id).Single());
+            Assert.AreEqual("renewed", state.ReadCheckpoint(job.Id).JournalCursor);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private sealed class Identity : IDirectoryIdentityProvider
+    {
+        public IReadOnlyList<DirectoryIdentity> ReadAncestry(string path) => [new("volume", path)];
+    }
+
+    private sealed class EmptyScanner : ILocalSyncScanner
+    {
+        public Task<LocalScan> ScanAsync(string root, Func<string, bool> excluded, CancellationToken cancellationToken) =>
+            Task.FromResult(new LocalScan([], []));
+    }
+
+    private sealed class Stub(IEnumerable<(string Target, HttpStatusCode Status, string Body)> script) : HttpMessageHandler
+    {
+        private readonly Queue<(string Target, HttpStatusCode Status, string Body)> replies = new(script);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var next = replies.Dequeue();
+            StringAssert.Contains(request.RequestUri!.PathAndQuery, next.Target);
+            return Task.FromResult(new HttpResponseMessage(next.Status)
+            {
+                Content = new StringContent(next.Body, Encoding.UTF8, "application/json"),
+            });
+        }
+    }
+}

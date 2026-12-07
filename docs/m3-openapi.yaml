@@ -474,6 +474,8 @@ components:
         revision: {type: string}
         directory: {type: boolean}
         kind: {type: string, enum: [upsert, delete]}
+        digest: {$ref: '#/components/schemas/Digest'}
+        size: {type: integer, format: int64, minimum: 0}
     Policy:
       type: object
       additionalProperties: false

@@ -330,3 +330,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Added Windows directory ancestry checks using volume GUID and file identities, with validation at registration and before planning or executing work. The original root identity persists, so a replacement at the same path cannot reuse the job baseline.
 - Added a queue runner that retains failed operations and their retry identities while executing unrelated paths. The operation executor supports M3 mutations and transfer orchestration through a rooted local-files interface.
 - All twenty-two Windows tests passed. A production rooted local write implementation, conflict resolution, incremental replay integration and two-client acceptance testing remain pending.
+
+### M4 incremental journal replay — 2026-12-07
+
+- Persisted the remote index with its cursor, converged baselines and queued work in one SQLite transaction. Subsequent runs replay committed events. A fresh snapshot repairs an expired cursor or missing historical metadata. Folder deletion refreshes stale ancestor revisions before planning.
+- All twenty-three Windows tests passed. Linux Go vet and test binary compilation succeeded. The Docker Engine did not respond during the runtime test attempt.

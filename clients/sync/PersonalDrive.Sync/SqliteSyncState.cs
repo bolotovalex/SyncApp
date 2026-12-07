@@ -62,8 +62,20 @@ public sealed class SqliteSyncState
                     PRAGMA user_version=3;
                     """))
                     schema.ExecuteNonQuery();
-                break;
+                goto case 3;
             case 3:
+                using (var schema = Command(connection, transaction, """
+                    ALTER TABLE jobs ADD COLUMN remote_cache_ready INTEGER NOT NULL DEFAULT 0;
+                    CREATE TABLE remote_cache (
+                        job_id TEXT NOT NULL REFERENCES jobs(id), path TEXT NOT NULL, revision TEXT NOT NULL,
+                        directory INTEGER NOT NULL, digest TEXT, size INTEGER, stale INTEGER NOT NULL,
+                        PRIMARY KEY(job_id, path)
+                    );
+                    PRAGMA user_version=4;
+                    """))
+                    schema.ExecuteNonQuery();
+                break;
+            case 4:
                 break;
             default:
                 throw new InvalidOperationException("Unsupported synchronization database version.");
@@ -186,15 +198,21 @@ public sealed class SqliteSyncState
     }
 
     public bool TryQueueBatch(Guid jobId, JobCheckpoint expected, string? cursor,
-        IReadOnlyList<QueuedOperation> operations, IReadOnlyList<FileBaseline>? converged = null)
+        IReadOnlyList<QueuedOperation> operations, IReadOnlyList<FileBaseline>? converged = null) =>
+        TrySavePlanningBatch(jobId, expected, cursor, operations, converged, null);
+
+    internal bool TrySavePlanningBatch(Guid jobId, JobCheckpoint expected, string? cursor,
+        IReadOnlyList<QueuedOperation> operations, IReadOnlyList<FileBaseline>? converged,
+        IReadOnlyList<SnapshotEntry>? remote)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
         using var advance = Command(connection, transaction, """
-            UPDATE jobs SET journal_cursor=$cursor, generation=generation+1
+            UPDATE jobs SET journal_cursor=$cursor, generation=generation+1,
+                remote_cache_ready=CASE WHEN $remote THEN 1 WHEN journal_cursor IS $cursor THEN remote_cache_ready ELSE 0 END
                 WHERE id=$job AND generation=$generation AND journal_cursor IS $previous
             """, ("$job", Key(jobId)), ("$generation", expected.Generation), ("$previous", expected.JournalCursor),
-            ("$cursor", cursor));
+            ("$cursor", cursor), ("$remote", remote is not null));
         if (advance.ExecuteNonQuery() != 1)
             return false;
 
@@ -220,8 +238,42 @@ public sealed class SqliteSyncState
             foreach (var baseline in converged)
                 WriteBaseline(connection, transaction, jobId, baseline);
         }
+        if (remote is not null)
+        {
+            using var clear = Command(connection, transaction, "DELETE FROM remote_cache WHERE job_id=$job", ("$job", Key(jobId)));
+            clear.ExecuteNonQuery();
+            foreach (var entry in remote)
+            {
+                using var insert = Command(connection, transaction, """
+                    INSERT INTO remote_cache(job_id,path,revision,directory,digest,size,stale)
+                    VALUES($job,$path,$revision,$directory,$digest,$size,$stale)
+                    """, ("$job", Key(jobId)), ("$path", entry.Path), ("$revision", entry.Revision),
+                    ("$directory", entry.Directory), ("$digest", entry.Digest), ("$size", entry.Size), ("$stale", entry.RevisionStale));
+                insert.ExecuteNonQuery();
+            }
+        }
         transaction.Commit();
         return true;
+    }
+
+    internal IReadOnlyList<SnapshotEntry>? ReadRemoteCache(Guid jobId, JobCheckpoint checkpoint)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        using var ready = Command(connection, transaction, """
+            SELECT remote_cache_ready FROM jobs WHERE id=$job AND generation=$generation AND journal_cursor IS $cursor
+            """, ("$job", Key(jobId)), ("$generation", checkpoint.Generation), ("$cursor", checkpoint.JournalCursor));
+        if (ready.ExecuteScalar() is not long value || value == 0)
+            return null;
+        using var command = Command(connection, transaction, """
+            SELECT path,revision,directory,digest,size,stale FROM remote_cache WHERE job_id=$job ORDER BY path
+            """, ("$job", Key(jobId)));
+        using var reader = command.ExecuteReader();
+        var result = new List<SnapshotEntry>();
+        while (reader.Read())
+            result.Add(new(reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), OptionalString(reader, 3),
+                reader.IsDBNull(4) ? null : reader.GetInt64(4)) { RevisionStale = reader.GetBoolean(5) });
+        return result;
     }
 
     public bool TryComplete(Guid jobId, Guid operationId, FileBaseline baseline)

@@ -10,6 +10,8 @@ The client uses a bearer session and a resource identifier for both endpoints. E
 
 `GET /api/v1/sync/journal/{resource}?cursor=…` returns committed entries for the authorized resource in sequence order. `next` is the checkpoint to persist after applying the page. `has_more` indicates another page is already available. An empty page advances past unrelated committed changes without exposing their sequence numbers. Each upsert identifies the revision, and each delete identifies the retired revision. A journal entry can outlive its historical file bytes under the independent version policy.
 
+File upserts include `digest` and `size` while the revision metadata is retained. If the replay client needs metadata that is no longer available, it obtains a fresh snapshot. A descendant operation can change an ancestor folder revision without a separate ancestor event.
+
 An expired journal checkpoint returns 410. Obtain a fresh snapshot and reconcile pending operations before sending further mutations. Invalid cursors return 400. All errors are plain-text HTTP status messages.
 
 ## Retention
