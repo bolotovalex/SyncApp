@@ -23,7 +23,8 @@ public sealed class SyncQueueRunner(SqliteSyncState state, SyncRootValidator roo
             cancellationToken.ThrowIfCancellationRequested();
             if (state.ReadScheduleProgress(job.Id).Paused)
                 break;
-            if (deferred.Any(item => Overlaps(item.Operation.Path, operation.Path, comparison)))
+            if (deferred.Any(item => Paths(item.Operation).Any(left =>
+                Paths(operation).Any(right => Overlaps(left, right, comparison)))))
                 continue;
             var boundJob = job with { ExpectedLocalIdentity = state.RegisterValidatedJob(job, roots) };
             FileBaseline baseline;
@@ -38,12 +39,19 @@ public sealed class SyncQueueRunner(SqliteSyncState state, SyncRootValidator roo
                     break;
                 continue;
             }
-            if (!string.Equals(baseline.Path, operation.Path, StringComparison.Ordinal))
+            if (!string.Equals(baseline.Path, operation.DestinationPath ?? operation.Path, StringComparison.Ordinal))
                 throw new InvalidOperationException("The operation executor returned a baseline for a different path.");
-            if (state.TryComplete(job.Id, operation.Id, baseline))
+            if (state.TryComplete(job.Id, operation.Id, baseline, operation.DestinationPath is null ? null : operation.Path))
                 completed++;
         }
         return new(completed, deferred);
+    }
+
+    private static IEnumerable<string> Paths(QueuedOperation operation)
+    {
+        yield return operation.Path;
+        if (operation.DestinationPath is { } destination)
+            yield return destination;
     }
 
     private static bool Overlaps(string left, string right, StringComparison comparison) =>

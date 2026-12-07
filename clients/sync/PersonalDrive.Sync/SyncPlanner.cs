@@ -51,7 +51,8 @@ public static class SyncPlanner
         var converged = new List<FileBaseline>();
         var conflicts = new List<SyncConflict>();
         var blocked = new HashSet<string>(comparer);
-        var pendingPaths = pending.Select(operation => operation.Path).ToHashSet(comparer);
+        var pendingPaths = pending.SelectMany(operation => operation.DestinationPath is { } destination
+            ? new[] { operation.Path, destination } : new[] { operation.Path }).ToHashSet(comparer);
         var pendingParents = Parents(pendingPaths, comparer);
         var unavailablePaths = (unavailable ?? []).ToHashSet(comparer);
         if (excluded is not null)
@@ -132,7 +133,43 @@ public static class SyncPlanner
             };
             operations.Add(new(Guid.NewGuid(), kind, path, right?.Revision, left?.Fingerprint));
         }
-        return new(operations, converged, conflicts);
+        return new(PairRemoteMoves(operations, remoteByPath, priorByPath, local, remote), converged, conflicts);
+    }
+
+    private static IReadOnlyList<QueuedOperation> PairRemoteMoves(List<QueuedOperation> operations,
+        ILookup<string, SnapshotEntry> remoteByPath, ILookup<string, FileBaseline> priorByPath,
+        IReadOnlyList<LocalSyncEntry> local, IReadOnlyList<SnapshotEntry> remote)
+    {
+        var removals = operations.Where(operation => operation.Kind == SyncOperationKind.DeleteRemote)
+            .Select(operation => (Operation: operation, Digest: remoteByPath[operation.Path].Single().Digest))
+            .Where(item => item.Digest is not null &&
+                priorByPath[item.Operation.Path].SingleOrDefault()?.LocalFingerprint == item.Digest)
+            .ToLookup(item => item.Digest!, StringComparer.Ordinal);
+        var additions = operations.Where(operation => operation.Kind == SyncOperationKind.Upload && operation.RemoteRevision is null &&
+                operation.LocalFingerprint is not null && priorByPath[operation.Path].SingleOrDefault()?.LocalFingerprint is null)
+            .ToLookup(operation => operation.LocalFingerprint!, StringComparer.Ordinal);
+        var localCounts = local.Where(entry => !entry.Directory).ToLookup(entry => entry.Fingerprint, StringComparer.Ordinal);
+        var remoteCounts = remote.Where(entry => !entry.Directory && entry.Digest is not null)
+            .ToLookup(entry => entry.Digest!, StringComparer.Ordinal);
+        var removed = new HashSet<Guid>();
+        var replacements = new Dictionary<Guid, QueuedOperation>();
+        foreach (var group in additions)
+        {
+            if (group.Count() != 1 || removals[group.Key].Count() != 1 ||
+                localCounts[group.Key].Count() != 1 || remoteCounts[group.Key].Count() != 1)
+                continue;
+            var source = removals[group.Key].Single().Operation;
+            var destination = group.Single();
+            removed.Add(source.Id);
+            replacements.Add(destination.Id, source with
+            {
+                Kind = SyncOperationKind.MoveRemote,
+                LocalFingerprint = group.Key,
+                DestinationPath = destination.Path,
+            });
+        }
+        return operations.Where(operation => !removed.Contains(operation.Id))
+            .Select(operation => replacements.GetValueOrDefault(operation.Id, operation)).ToArray();
     }
 
     private static bool SameContents(LocalSyncEntry? local, SnapshotEntry? remote)

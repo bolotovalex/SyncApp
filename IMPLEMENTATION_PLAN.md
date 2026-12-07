@@ -351,3 +351,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Connected signal eligibility to planning and execution. A Windows integration test exercises the manual trigger through persisted planning, the M3 wire interface, verified download, and local publication. The server in this test is an in-process HTTP handler.
 - All twenty-six Windows tests passed. M4 remains in progress pending the real-server multi-client gate and full rename and deletion reconciliation.
+
+### M4 outbound file renames — 2026-12-07
+
+- A unique and unchanged regular-file rename in a two-way or upload-only job now uses a conditional server move. The queue retains both paths and its stable key across restart, suppresses overlapping work, and records the retired source and new destination together.
+- All twenty-eight Windows tests passed. The wire test uses a test HTTP handler and a real Windows filesystem. Incoming rename optimization, folder rename detection and real-server acceptance remain open.

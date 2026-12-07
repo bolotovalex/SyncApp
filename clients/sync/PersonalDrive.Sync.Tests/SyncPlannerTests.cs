@@ -48,4 +48,24 @@ public sealed class SyncPlannerTests
     }
 
     private static SnapshotEntry File(string path, string revision, string digest) => new(path, revision, false, digest, 1);
+
+    [TestMethod]
+    public void LocalRenamePairsOnlyUniqueAndUnchangedContents()
+    {
+        LocalSyncEntry[] local = [new("new", false, "same")];
+        SnapshotEntry[] remote = [File("old", "r1", "same")];
+        FileBaseline[] prior = [new("old", "same", "r1")];
+        var move = SyncPlanner.Plan(SyncDirection.TwoWay, local, remote, prior, [], false).Operations.Single();
+        Assert.AreEqual(SyncOperationKind.MoveRemote, move.Kind);
+        Assert.AreEqual("old", move.Path);
+        Assert.AreEqual("new", move.DestinationPath);
+        Assert.AreEqual("r1", move.RemoteRevision);
+        Assert.HasCount(0, SyncPlanner.Plan(SyncDirection.TwoWay, local, remote, prior, [move], false).Operations);
+
+        var backup = SyncPlanner.Plan(SyncDirection.Backup, local, remote, prior, [], false);
+        Assert.AreEqual(SyncOperationKind.Upload, backup.Operations.Single().Kind);
+        var edited = SyncPlanner.Plan(SyncDirection.TwoWay, local, [File("old", "r2", "edit")], prior, [], false);
+        Assert.AreEqual(SyncConflictKind.ConcurrentChange, edited.Conflicts.Single().Kind);
+        Assert.IsFalse(edited.Operations.Any(operation => operation.Kind == SyncOperationKind.MoveRemote));
+    }
 }

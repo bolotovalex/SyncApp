@@ -84,8 +84,15 @@ public sealed class SqliteSyncState
                     PRAGMA user_version=5;
                     """))
                     schema.ExecuteNonQuery();
-                break;
+                goto case 5;
             case 5:
+                using (var schema = Command(connection, transaction, """
+                    ALTER TABLE operation_queue ADD COLUMN destination_path TEXT;
+                    PRAGMA user_version=6;
+                    """))
+                    schema.ExecuteNonQuery();
+                break;
+            case 6:
                 break;
             default:
                 throw new InvalidOperationException("Unsupported synchronization database version.");
@@ -185,14 +192,14 @@ public sealed class SqliteSyncState
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         using var connection = Open();
         using var command = Command(connection, null, """
-            SELECT operation_id, kind, path, remote_revision, local_fingerprint
+            SELECT operation_id, kind, path, remote_revision, local_fingerprint, destination_path
                 FROM operation_queue WHERE job_id=$job ORDER BY position LIMIT $limit
             """, ("$job", Key(jobId)), ("$limit", limit));
         using var reader = command.ExecuteReader();
         var result = new List<QueuedOperation>();
         while (reader.Read())
             result.Add(new(Guid.ParseExact(reader.GetString(0), "N"), (SyncOperationKind)reader.GetInt32(1),
-                reader.GetString(2), OptionalString(reader, 3), OptionalString(reader, 4)));
+                reader.GetString(2), OptionalString(reader, 3), OptionalString(reader, 4), OptionalString(reader, 5)));
         return result;
     }
 
@@ -305,13 +312,14 @@ public sealed class SqliteSyncState
         QueuedOperation operation)
     {
         using var insert = Command(connection, transaction, """
-            INSERT INTO operation_queue(job_id, operation_id, kind, path, remote_revision, local_fingerprint)
-                VALUES ($job, $operation, $kind, $path, $revision, $fingerprint)
+            INSERT INTO operation_queue(job_id, operation_id, kind, path, remote_revision, local_fingerprint, destination_path)
+                VALUES ($job, $operation, $kind, $path, $revision, $fingerprint, $destination)
             ON CONFLICT(job_id, operation_id) DO UPDATE SET operation_id=excluded.operation_id
                 WHERE kind=excluded.kind AND path=excluded.path AND remote_revision IS excluded.remote_revision
-                    AND local_fingerprint IS excluded.local_fingerprint
+                    AND local_fingerprint IS excluded.local_fingerprint AND destination_path IS excluded.destination_path
             """, ("$job", Key(jobId)), ("$operation", Key(operation.Id)), ("$kind", (int)operation.Kind),
-            ("$path", operation.Path), ("$revision", operation.RemoteRevision), ("$fingerprint", operation.LocalFingerprint));
+            ("$path", operation.Path), ("$revision", operation.RemoteRevision), ("$fingerprint", operation.LocalFingerprint),
+            ("$destination", operation.DestinationPath));
         if (insert.ExecuteNonQuery() != 1)
             throw new InvalidOperationException("The operation identifier is already in use for different work.");
     }
@@ -336,21 +344,29 @@ public sealed class SqliteSyncState
         return result;
     }
 
-    public bool TryComplete(Guid jobId, Guid operationId, FileBaseline baseline)
+    public bool TryComplete(Guid jobId, Guid operationId, FileBaseline baseline) =>
+        TryComplete(jobId, operationId, baseline, null);
+
+    internal bool TryComplete(Guid jobId, Guid operationId, FileBaseline baseline, string? source)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
         using var remove = Command(connection, transaction, """
             DELETE FROM operation_queue AS queued
-                WHERE job_id=$job AND operation_id=$operation AND path=$path
+                WHERE job_id=$job AND operation_id=$operation AND path=COALESCE($source,$path)
+                    AND destination_path IS CASE WHEN $source IS NULL THEN NULL ELSE $path END
                     AND NOT EXISTS (SELECT 1 FROM operation_queue AS previous
-                        WHERE previous.job_id=queued.job_id AND previous.path=queued.path
+                        WHERE previous.job_id=queued.job_id AND
+                            (previous.path IN (queued.path,queued.destination_path) OR
+                             previous.destination_path IN (queued.path,queued.destination_path))
                             AND previous.position<queued.position)
-            """, ("$job", Key(jobId)), ("$operation", Key(operationId)), ("$path", baseline.Path));
+            """, ("$job", Key(jobId)), ("$operation", Key(operationId)), ("$path", baseline.Path), ("$source", source));
         if (remove.ExecuteNonQuery() != 1)
             return false;
 
         WriteBaseline(connection, transaction, jobId, baseline);
+        if (source is not null)
+            WriteBaseline(connection, transaction, jobId, new(source, null, null));
         using var update = Command(connection, transaction,
             "UPDATE jobs SET generation=generation+1 WHERE id=$job", ("$job", Key(jobId)));
         update.ExecuteNonQuery();

@@ -18,6 +18,7 @@ public enum SyncOperationKind
     DeleteRemoteDirectory,
     DeleteLocalDirectory,
     KeepBothDownload,
+    MoveRemote,
 }
 
 public sealed record QueuedOperation(
@@ -25,7 +26,8 @@ public sealed record QueuedOperation(
     SyncOperationKind Kind,
     string Path,
     string? RemoteRevision,
-    string? LocalFingerprint)
+    string? LocalFingerprint,
+    string? DestinationPath = null)
 {
     public string IdempotencyKey => Id.ToString("N");
 }
