@@ -50,9 +50,7 @@ public sealed class LocalSyncScanner : ILocalSyncScanner
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var path = folder.Prefix.Length == 0 ? child.Name : folder.Prefix + "/" + child.Name;
-                if (IsReserved(path))
-                    continue;
-                if (excluded(path))
+                if (IsReserved(path) || excluded(path))
                 {
                     unavailable.Add(path);
                     continue;

@@ -63,6 +63,51 @@ public sealed class WindowsRootedSyncFiles : IRootedSyncFiles
         Rename(current, target.Path);
     }
 
+    public async Task VerifyTreeAsync(JobIdentity job, string path, string manifest, CancellationToken cancellationToken)
+    {
+        using var target = Scope.ForPath(job, path);
+        using var directory = WindowsDirectoryIdentityProvider.OpenDirectory(target.Path, allowDelete: false);
+        await CheckTreeAsync(target.Path, manifest, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task MoveTreeAsync(JobIdentity job, string source, string destination, string manifest,
+        CancellationToken cancellationToken)
+    {
+        if (DirectoryMovePlanner.Below(source, destination, StringComparer.OrdinalIgnoreCase) ||
+            DirectoryMovePlanner.Below(destination, source, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidDataException("A directory move requires disjoint paths.");
+        using var origin = Scope.ForPath(job, source);
+        using var target = Scope.ForPath(job, destination);
+        using var directory = OpenObject(origin.Path, ReadAttributes | Delete, OpenExisting, directory: true);
+        if (directory is null)
+        {
+            using var published = WindowsDirectoryIdentityProvider.OpenDirectory(target.Path, allowDelete: false);
+            await CheckTreeAsync(target.Path, manifest, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        await CheckTreeAsync(origin.Path, manifest, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        Rename(directory, target.Path);
+        try
+        {
+            await CheckTreeAsync(target.Path, manifest, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (IOException)
+        {
+            TryRestore(directory, origin.Path);
+            throw;
+        }
+    }
+
+    private static async Task CheckTreeAsync(string path, string manifest, CancellationToken token)
+    {
+        var scan = await new LocalSyncScanner().ScanAsync(path, _ => false, token).ConfigureAwait(false);
+        var actual = DirectoryMovePlanner.Encode(scan.Entries.Select(item => new DirectoryMoveEntry(item.Path, item.Fingerprint))
+            .Append(new("", "directory")));
+        if (scan.Unavailable.Count != 0 || !string.Equals(actual, manifest, StringComparison.Ordinal))
+            throw new IOException("The local directory tree has changed.");
+    }
+
     public Task<Stream> OpenDownloadStagingAsync(JobIdentity job, Guid operation, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

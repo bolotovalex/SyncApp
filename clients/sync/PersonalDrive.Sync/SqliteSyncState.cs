@@ -91,8 +91,15 @@ public sealed class SqliteSyncState
                     PRAGMA user_version=6;
                     """))
                     schema.ExecuteNonQuery();
-                break;
+                goto case 6;
             case 6:
+                using (var schema = Command(connection, transaction, """
+                    ALTER TABLE operation_queue ADD COLUMN tree_manifest TEXT;
+                    PRAGMA user_version=7;
+                    """))
+                    schema.ExecuteNonQuery();
+                break;
+            case 7:
                 break;
             default:
                 throw new InvalidOperationException("Unsupported synchronization database version.");
@@ -192,14 +199,14 @@ public sealed class SqliteSyncState
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         using var connection = Open();
         using var command = Command(connection, null, """
-            SELECT operation_id, kind, path, remote_revision, local_fingerprint, destination_path
+            SELECT operation_id, kind, path, remote_revision, local_fingerprint, destination_path, tree_manifest
                 FROM operation_queue WHERE job_id=$job ORDER BY position LIMIT $limit
             """, ("$job", Key(jobId)), ("$limit", limit));
         using var reader = command.ExecuteReader();
         var result = new List<QueuedOperation>();
         while (reader.Read())
             result.Add(new(Guid.ParseExact(reader.GetString(0), "N"), (SyncOperationKind)reader.GetInt32(1),
-                reader.GetString(2), OptionalString(reader, 3), OptionalString(reader, 4), OptionalString(reader, 5)));
+                reader.GetString(2), OptionalString(reader, 3), OptionalString(reader, 4), OptionalString(reader, 5), OptionalString(reader, 6)));
         return result;
     }
 
@@ -312,14 +319,15 @@ public sealed class SqliteSyncState
         QueuedOperation operation)
     {
         using var insert = Command(connection, transaction, """
-            INSERT INTO operation_queue(job_id, operation_id, kind, path, remote_revision, local_fingerprint, destination_path)
-                VALUES ($job, $operation, $kind, $path, $revision, $fingerprint, $destination)
+            INSERT INTO operation_queue(job_id, operation_id, kind, path, remote_revision, local_fingerprint, destination_path, tree_manifest)
+                VALUES ($job, $operation, $kind, $path, $revision, $fingerprint, $destination, $tree)
             ON CONFLICT(job_id, operation_id) DO UPDATE SET operation_id=excluded.operation_id
                 WHERE kind=excluded.kind AND path=excluded.path AND remote_revision IS excluded.remote_revision
                     AND local_fingerprint IS excluded.local_fingerprint AND destination_path IS excluded.destination_path
+                    AND tree_manifest IS excluded.tree_manifest
             """, ("$job", Key(jobId)), ("$operation", Key(operation.Id)), ("$kind", (int)operation.Kind),
             ("$path", operation.Path), ("$revision", operation.RemoteRevision), ("$fingerprint", operation.LocalFingerprint),
-            ("$destination", operation.DestinationPath));
+            ("$destination", operation.DestinationPath), ("$tree", operation.TreeManifest));
         if (insert.ExecuteNonQuery() != 1)
             throw new InvalidOperationException("The operation identifier is already in use for different work.");
     }

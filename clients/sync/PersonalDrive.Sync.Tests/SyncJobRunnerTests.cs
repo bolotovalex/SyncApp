@@ -8,7 +8,9 @@ namespace PersonalDrive.Sync.Tests;
 public sealed class SyncJobRunnerTests
 {
     [TestMethod]
-    public async Task RemoteMoveUsesStableKeyAndCommitsBothPaths()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RemoteMoveUsesStableKeyAndCommitsBothPaths(bool directory)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -20,23 +22,32 @@ public sealed class SyncJobRunnerTests
         {
             const string digest = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
             var local = fixture.CreateSubdirectory("files");
-            await File.WriteAllTextAsync(Path.Combine(local.FullName, "new"), "abc");
+            if (directory)
+                local.CreateSubdirectory("new").CreateSubdirectory("empty");
+            else
+                await File.WriteAllTextAsync(Path.Combine(local.FullName, "new"), "abc");
             var job = new JobIdentity(Guid.NewGuid(), "server", "team", "remote", local.FullName);
             var database = Path.Combine(fixture.FullName, "state.sqlite");
             var state = new SqliteSyncState(database);
             var roots = new SyncRootValidator(new WindowsDirectoryIdentityProvider());
             state.RegisterValidatedJob(job, roots);
-            var operation = new QueuedOperation(Guid.NewGuid(), SyncOperationKind.MoveRemote, "old", "r1", digest, "new");
+            var fingerprint = directory ? "directory" : digest;
+            var operation = new QueuedOperation(Guid.NewGuid(),
+                directory ? SyncOperationKind.MoveRemoteDirectory : SyncOperationKind.MoveRemote,
+                "old", "r1", fingerprint, "new", directory
+                    ? """[{"Path":"","Fingerprint":"directory"},{"Path":"empty","Fingerprint":"directory"}]"""
+                    : null);
             Assert.IsTrue(state.TryQueueBatch(job.Id, state.ReadCheckpoint(job.Id), "checkpoint", [operation],
-                [new("old", digest, "r1")]));
+                [new("old", fingerprint, "r1")]));
             state = new(database);
             using var client = new HttpClient(new Stub(request =>
             {
                 Assert.AreEqual(HttpMethod.Post, request.Method);
-                Assert.AreEqual("/api/v1/storage-move/team/remote/old", request.RequestUri!.AbsolutePath);
+                var endpoint = directory ? "storage-folder-move" : "storage-move";
+                Assert.AreEqual($"/api/v1/{endpoint}/team/remote/old", request.RequestUri!.AbsolutePath);
                 Assert.AreEqual("\"r1\"", request.Headers.GetValues("If-Match").Single());
                 Assert.AreEqual(operation.IdempotencyKey, request.Headers.GetValues("Idempotency-Key").Single());
-                var response = Json($$"""{"revision":"r2","digest":"{{digest}}","size":3}""");
+                var response = Json(directory ? """{"revision":"r2"}""" : $$"""{"revision":"r2","digest":"{{digest}}","size":3}""");
                 response.StatusCode = HttpStatusCode.Created;
                 return response;
             }));
@@ -44,7 +55,7 @@ public sealed class SyncJobRunnerTests
             var result = await new SyncQueueRunner(state, roots,
                 new SyncOperationExecutor(transport, new(transport), new WindowsRootedSyncFiles())).RunAsync(job, false);
             Assert.AreEqual(1, result.Completed, result.Deferred.FirstOrDefault()?.Error.Message ?? "");
-            CollectionAssert.AreEquivalent(new[] { new FileBaseline("old", null, null), new FileBaseline("new", digest, "r2") },
+            CollectionAssert.AreEquivalent(new[] { new FileBaseline("old", null, null), new FileBaseline("new", fingerprint, "r2") },
                 state.ReadBaselines(job.Id).ToArray());
             Assert.HasCount(0, state.ReadQueue(job.Id));
         }

@@ -84,4 +84,29 @@ public sealed class SyncPlannerTests
         Assert.AreEqual(SyncConflictKind.ConcurrentChange, edited.Conflicts.Single().Kind);
         Assert.AreEqual(SyncOperationKind.Download, edited.Operations.Single().Kind);
     }
+
+    [TestMethod]
+    public void DirectoryMovesRequireFullTreeAndRespectDirectionAndExclusions()
+    {
+        LocalSyncEntry[] local = [new("new", true, "directory"), new("new/empty", true, "directory"), new("new/file", false, "same")];
+        SnapshotEntry[] remote = [new("old", "root-r", true, null, null), new("old/empty", "empty-r", true, null, null),
+            File("old/file", "file-r", "same")];
+        FileBaseline[] prior = [new("old", "directory", "root-r"), new("old/empty", "directory", "empty-r"),
+            new("old/file", "same", "file-r")];
+        var move = SyncPlanner.Plan(SyncDirection.TwoWay, local, remote, prior, [], false).Operations.Single();
+        Assert.AreEqual(SyncOperationKind.MoveRemoteDirectory, move.Kind);
+        Assert.AreEqual("old", move.Path);
+        Assert.AreEqual("new", move.DestinationPath);
+        StringAssert.Contains(move.TreeManifest!, "\"empty\"");
+        Assert.IsFalse(SyncPlanner.Plan(SyncDirection.Backup, local, remote, prior, [], false).Operations
+            .Any(item => item.Kind == SyncOperationKind.MoveRemoteDirectory));
+        Assert.IsFalse(SyncPlanner.Plan(SyncDirection.TwoWay, local, remote, prior, [], false, ["old/file"]).Operations
+            .Any(item => item.Kind == SyncOperationKind.MoveRemoteDirectory));
+        Assert.IsFalse(SyncPlanner.Plan(SyncDirection.TwoWay, local[..2], remote, prior, [], false).Operations
+            .Any(item => item.Kind == SyncOperationKind.MoveRemoteDirectory));
+        var inbound = SyncPlanner.Plan(SyncDirection.DownloadOnly,
+            local.Select(item => item with { Path = "old" + item.Path[3..] }).ToArray(),
+            remote.Select(item => item with { Path = "new" + item.Path[3..] }).ToArray(), prior, [], false).Operations.Single();
+        Assert.AreEqual(SyncOperationKind.MoveLocalDirectory, inbound.Kind);
+    }
 }

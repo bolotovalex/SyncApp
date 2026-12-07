@@ -361,3 +361,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - A unique and unchanged server-side regular-file rename is applied as a local Windows file-handle rename. The queue retains both paths and the destination revision. Changed source contents or an occupied destination preserve the existing files. A verified destination can acknowledge an interrupted rename on retry.
 - All thirty Windows tests passed, including move detection, local edit protection, no-replace publication and retry. Folder rename detection and real-server two-client acceptance remain open.
+
+### M4 directory renames — 2026-12-07
+
+- Recognizes unique matching trees, including empty directories, in eligible directions. A changed, excluded or incomplete tree stays out of automatic directory moves. The durable queue retains the tree manifest and both paths. Outbound moves use the server subtree revision; incoming moves verify the full local tree and publish by Windows file handle without replacing a destination.
+- All thirty-three Windows tests passed, including tree detection, unexpected-child rejection, retry and the outbound M3 contract through a test HTTP handler.

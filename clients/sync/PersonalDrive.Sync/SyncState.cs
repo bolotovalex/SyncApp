@@ -20,6 +20,8 @@ public enum SyncOperationKind
     KeepBothDownload,
     MoveRemote,
     MoveLocal,
+    MoveRemoteDirectory,
+    MoveLocalDirectory,
 }
 
 public sealed record QueuedOperation(
@@ -28,7 +30,8 @@ public sealed record QueuedOperation(
     string Path,
     string? RemoteRevision,
     string? LocalFingerprint,
-    string? DestinationPath = null)
+    string? DestinationPath = null,
+    string? TreeManifest = null)
 {
     public string IdempotencyKey => Id.ToString("N");
 }

@@ -7,6 +7,8 @@ public interface IRootedSyncFiles
 {
     Task VerifyAsync(JobIdentity job, string path, string? expectedFingerprint, CancellationToken cancellationToken);
     Task MoveAsync(JobIdentity job, string source, string destination, string expectedFingerprint, CancellationToken cancellationToken);
+    Task VerifyTreeAsync(JobIdentity job, string path, string manifest, CancellationToken cancellationToken);
+    Task MoveTreeAsync(JobIdentity job, string source, string destination, string manifest, CancellationToken cancellationToken);
     Task<Stream> OpenReadAsync(JobIdentity job, string path, CancellationToken cancellationToken);
     Task<Stream> OpenDownloadStagingAsync(JobIdentity job, Guid operation, CancellationToken cancellationToken);
     Task PublishDownloadAsync(JobIdentity job, Guid operation, string path, string? expectedFingerprint,
@@ -88,6 +90,23 @@ public sealed class SyncOperationExecutor(SyncJournalClient transport, SyncTrans
                 var destinationRevision = Require(revision);
                 await files.MoveAsync(job, path, localDestination, expected, cancellationToken).ConfigureAwait(false);
                 return new(localDestination, expected, destinationRevision);
+            case SyncOperationKind.MoveRemoteDirectory:
+                var target = Require(operation.DestinationPath);
+                var serverTarget = job.RemoteRoot.Length == 0 ? target : job.RemoteRoot + "/" + target;
+                await files.VerifyAsync(job, path, null, cancellationToken).ConfigureAwait(false);
+                await files.VerifyTreeAsync(job, target, Require(operation.TreeManifest), cancellationToken).ConfigureAwait(false);
+                using (var request = CreateMoveRequest(job, remotePath, serverTarget, operation, directory: true))
+                using (var response = await transport.SendAsync(request, cancellationToken).ConfigureAwait(false))
+                {
+                    if (response.StatusCode != HttpStatusCode.Created)
+                        throw new SyncReadException(response.StatusCode);
+                    var folder = await response.Content.ReadFromJsonAsync<FolderRevision>(cancellationToken).ConfigureAwait(false);
+                    return new(target, "directory", Require(folder?.Revision));
+                }
+            case SyncOperationKind.MoveLocalDirectory:
+                var localTarget = Require(operation.DestinationPath);
+                await files.MoveTreeAsync(job, path, localTarget, Require(operation.TreeManifest), cancellationToken).ConfigureAwait(false);
+                return new(localTarget, "directory", Require(revision));
             default:
                 throw new InvalidOperationException("Unknown synchronization operation.");
         }
@@ -96,9 +115,22 @@ public sealed class SyncOperationExecutor(SyncJournalClient transport, SyncTrans
     private async Task<TransferredRevision> MoveRemoteAsync(JobIdentity job, string source, string destination,
         QueuedOperation operation, CancellationToken token)
     {
-        var target = "/api/v1/storage-move/" + Uri.EscapeDataString(job.Resource) + "/" +
+        using var request = CreateMoveRequest(job, source, destination, operation, directory: false);
+        using var response = await transport.SendAsync(request, token).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.Created)
+            throw new SyncReadException(response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<TransferredRevision>(token).ConfigureAwait(false)
+            ?? throw new InvalidDataException("The move response is empty.");
+    }
+
+    private static HttpRequestMessage CreateMoveRequest(JobIdentity job, string source, string destination,
+        QueuedOperation operation, bool directory)
+    {
+        if (!SyncJournalClient.ValidEntry(destination, "move"))
+            throw new InvalidDataException("Invalid synchronization move destination.");
+        var target = (directory ? "/api/v1/storage-folder-move/" : "/api/v1/storage-move/") + Uri.EscapeDataString(job.Resource) + "/" +
             string.Join('/', source.Split('/').Select(Uri.EscapeDataString));
-        using var request = new HttpRequestMessage(HttpMethod.Post, target)
+        var request = new HttpRequestMessage(HttpMethod.Post, target)
         {
             Content = JsonContent.Create(new
             {
@@ -109,11 +141,7 @@ public sealed class SyncOperationExecutor(SyncJournalClient transport, SyncTrans
         };
         request.Headers.Add("Idempotency-Key", operation.IdempotencyKey);
         request.Headers.Add("If-Match", new System.Net.Http.Headers.EntityTagHeaderValue("\"" + Require(operation.RemoteRevision) + "\"").ToString());
-        using var response = await transport.SendAsync(request, token).ConfigureAwait(false);
-        if (response.StatusCode != HttpStatusCode.Created)
-            throw new SyncReadException(response.StatusCode);
-        return await response.Content.ReadFromJsonAsync<TransferredRevision>(token).ConfigureAwait(false)
-            ?? throw new InvalidDataException("The move response is empty.");
+        return request;
     }
 
     private async Task<string?> ChangeRemoteAsync(JobIdentity job, string path, QueuedOperation operation, bool create,

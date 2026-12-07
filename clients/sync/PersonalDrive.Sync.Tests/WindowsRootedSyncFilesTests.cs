@@ -6,6 +6,41 @@ namespace PersonalDrive.Sync.Tests;
 public sealed class WindowsRootedSyncFilesTests
 {
     [TestMethod]
+    public async Task DirectoryMovePreservesWholeTreeAndRefusesUnexpectedChildren()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Windows publication is platform-specific.");
+            return;
+        }
+        var root = Directory.CreateTempSubdirectory("personal-drive-tree-move-");
+        try
+        {
+            var source = root.CreateSubdirectory("old");
+            source.CreateSubdirectory("empty");
+            await File.WriteAllTextAsync(Path.Combine(source.FullName, "file"), "abc");
+            const string digest = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
+            var manifest = $$"""
+                [{"Path":"","Fingerprint":"directory"},{"Path":"empty","Fingerprint":"directory"},{"Path":"file","Fingerprint":"{{digest}}"}]
+                """;
+            var job = new JobIdentity(Guid.NewGuid(), "server", "team", "", root.FullName);
+            var files = new WindowsRootedSyncFiles();
+            await File.WriteAllTextAsync(Path.Combine(source.FullName, "extra"), "unobserved");
+            await Assert.ThrowsExactlyAsync<IOException>(async () =>
+            {
+                if (OperatingSystem.IsWindows())
+                    await files.MoveTreeAsync(job, "old", "new", manifest, default);
+            });
+            File.Move(Path.Combine(source.FullName, "extra"), Path.Combine(root.FullName, "extra"));
+            await files.MoveTreeAsync(job, "old", "new", manifest, default);
+            await files.MoveTreeAsync(job, "old", "new", manifest, default);
+            Assert.IsFalse(Directory.Exists(source.FullName));
+            Assert.IsTrue(Directory.Exists(Path.Combine(root.FullName, "new", "empty")));
+            Assert.AreEqual("abc", await File.ReadAllTextAsync(Path.Combine(root.FullName, "new", "file")));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+    [TestMethod]
     public async Task IncomingMoveRejectsOccupiedDestinationAndSurvivesRetry()
     {
         if (!OperatingSystem.IsWindows())

@@ -58,11 +58,14 @@ public static class SyncPlanner
         if (excluded is not null)
             unavailablePaths.UnionWith(paths.Where(excluded));
         var unavailableParents = Parents(unavailablePaths, comparer);
+        var directoryMoves = DirectoryMovePlanner.Find(direction, local, remote, baselines,
+            unavailablePaths.Concat(pendingPaths), comparer);
+        var movedPaths = directoryMoves.SelectMany(move => new[] { move.Path, move.DestinationPath! }).ToHashSet(comparer);
         var localParents = Parents(localByPath.Select(group => group.Key), comparer);
         var remoteParents = Parents(remoteByPath.Select(group => group.Key), comparer);
         foreach (var path in paths)
         {
-            if (HasAncestor(path, blocked) || HasAncestor(path, pendingPaths) || pendingParents.Contains(path) ||
+            if (HasAncestor(path, blocked) || HasAncestor(path, movedPaths) || HasAncestor(path, pendingPaths) || pendingParents.Contains(path) ||
                 HasAncestor(path, unavailablePaths) || unavailableParents.Contains(path))
                 continue;
 
@@ -133,7 +136,8 @@ public static class SyncPlanner
             };
             operations.Add(new(Guid.NewGuid(), kind, path, right?.Revision, left?.Fingerprint));
         }
-        return new(PairFileMoves(operations, localByPath, remoteByPath, priorByPath, local, remote), converged, conflicts);
+        return new(directoryMoves.Concat(PairFileMoves(operations, localByPath, remoteByPath, priorByPath, local, remote)).ToArray(),
+            converged, conflicts);
     }
 
     private static IReadOnlyList<QueuedOperation> PairFileMoves(List<QueuedOperation> operations,
