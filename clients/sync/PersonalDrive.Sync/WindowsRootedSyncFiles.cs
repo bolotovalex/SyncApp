@@ -17,6 +17,22 @@ public sealed class WindowsRootedSyncFiles : IRootedSyncFiles
     private const uint OpenAlways = 4;
     private const uint NoFollow = 0x02200000;
 
+    public async Task VerifyAsync(JobIdentity job, string path, string? expectedFingerprint, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var target = Scope.ForPath(job, path);
+        if (expectedFingerprint is null)
+        {
+            try { _ = File.GetAttributes(target.Path); }
+            catch (FileNotFoundException) { return; }
+            throw new IOException("The local item is no longer absent.");
+        }
+        var directory = expectedFingerprint == "directory";
+        using var current = OpenObject(target.Path, directory ? ReadAttributes : Read, OpenExisting, directory);
+        if (current is null || (!directory && await FingerprintAsync(current, cancellationToken).ConfigureAwait(false) != expectedFingerprint))
+            throw new IOException("The expected local item has changed.");
+    }
+
     public Task<Stream> OpenReadAsync(JobIdentity job, string path, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -83,6 +99,27 @@ public sealed class WindowsRootedSyncFiles : IRootedSyncFiles
         Directory.CreateDirectory(target.Path);
         using var verified = WindowsDirectoryIdentityProvider.OpenDirectory(target.Path, allowDelete: false);
         return Task.CompletedTask;
+    }
+
+    public async Task PreserveConflictAsync(JobIdentity job, Guid operation, string path, string expectedFingerprint,
+        CancellationToken cancellationToken)
+    {
+        var slash = path.LastIndexOf('/');
+        var sibling = path[..(slash + 1)] + "Conflict " + operation.ToString("N");
+        using var target = Scope.ForPath(job, sibling);
+        using var stage = Scope.ForStaging(job);
+        using var existing = OpenObject(target.Path, Read, OpenExisting, directory: false);
+        if (existing is not null)
+        {
+            if (await FingerprintAsync(existing, cancellationToken).ConfigureAwait(false) == expectedFingerprint)
+                return;
+            throw new IOException("The conflict copy destination is occupied.");
+        }
+        using var previous = OpenObject(stage.Backup(operation), Read | Delete, OpenExisting, directory: false);
+        if (previous is null || await FingerprintAsync(previous, cancellationToken).ConfigureAwait(false) != expectedFingerprint)
+            throw new IOException("The prior local conflict version is unavailable.");
+        cancellationToken.ThrowIfCancellationRequested();
+        Rename(previous, target.Path);
     }
 
     public async Task DeleteAsync(JobIdentity job, Guid operation, string path, string expectedFingerprint, bool directory,

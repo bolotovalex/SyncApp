@@ -340,3 +340,9 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 
 - Implemented Windows rooted file reads and download staging. Parent directories are pinned during mutations, the job root identity is rechecked, and verified file objects are renamed without replacement. Replacements and deletions retire the previous content into reserved staging. Empty directory deletion rechecks for content after retirement.
 - All twenty-four Windows tests passed, including repeated publication, stale deletion rejection, prior-byte preservation, and an empty-directory round trip. Recovery-copy cleanup and conflict resolution remain open.
+
+### M4 conflict handling — 2026-12-07
+
+- Concurrent regular-file edits in a two-way job preserve the previous local bytes in a stable sibling conflict copy. Publication and copy recovery use the queue operation identifier. An occupied sibling with different content leaves the operation pending.
+- Other conflicts persist with the journal checkpoint. Explicit local or server choices stage a conditional operation only for the recorded observation. Case and entry-type conflicts continue to require manual path changes.
+- All twenty-five Windows tests passed. End-to-end two-client acceptance and full rename and deletion reconciliation remain open.

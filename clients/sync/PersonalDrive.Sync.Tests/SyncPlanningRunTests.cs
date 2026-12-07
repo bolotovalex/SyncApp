@@ -8,6 +8,37 @@ namespace PersonalDrive.Sync.Tests;
 public sealed class SyncPlanningRunTests
 {
     [TestMethod]
+    public async Task ExplicitConflictChoiceUsesPersistedObservedPreconditions()
+    {
+        var root = Directory.CreateTempSubdirectory("personal-drive-choice-");
+        try
+        {
+            var db = Path.Combine(root.FullName, "state.sqlite");
+            var job = new JobIdentity(Guid.NewGuid(), "server", "team", "", "root");
+            const string digest = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
+            using var client = new HttpClient(new Stub([
+                ("/snapshot/", HttpStatusCode.OK, $$"""
+                    {"entries":[{"path":"file","revision":"server-rev","directory":false,"digest":"{{digest}}","size":3}],"journal_cursor":"initial"}
+                    """),
+            ]));
+            var server = new SyncJournalClient(client, new("https://sync.example"), _ => ValueTask.FromResult("token"));
+            var state = new SqliteSyncState(db);
+            var run = new SyncPlanningRun(state, server, new FixedScanner(), new SyncRootValidator(new Identity()));
+            await run.PrepareAsync(job, SyncDirection.UploadOnly, true, _ => false);
+            state = new(db);
+            var conflict = state.ReadConflicts(job.Id).Single();
+            Assert.IsFalse(state.TryResolveConflict(job.Id, conflict with { Local = new("file", false, "stale") }, ConflictChoice.Local));
+            Assert.IsTrue(state.TryResolveConflict(job.Id, conflict, ConflictChoice.Local));
+            var op = state.ReadQueue(job.Id).Single();
+            Assert.AreEqual(SyncOperationKind.Upload, op.Kind);
+            Assert.AreEqual("server-rev", op.RemoteRevision);
+            Assert.AreEqual("local-digest", op.LocalFingerprint);
+            Assert.HasCount(0, state.ReadConflicts(job.Id));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [TestMethod]
     public async Task ReplaysAfterRestartAndRebuildsAfterExpiry()
     {
         var root = Directory.CreateTempSubdirectory("personal-drive-replay-");
@@ -54,6 +85,12 @@ public sealed class SyncPlanningRunTests
     {
         public Task<LocalScan> ScanAsync(string root, Func<string, bool> excluded, CancellationToken cancellationToken) =>
             Task.FromResult(new LocalScan([], []));
+    }
+
+    private sealed class FixedScanner : ILocalSyncScanner
+    {
+        public Task<LocalScan> ScanAsync(string root, Func<string, bool> excluded, CancellationToken cancellationToken) =>
+            Task.FromResult(new LocalScan([new("file", false, "local-digest")], []));
     }
 
     private sealed class Stub(IEnumerable<(string Target, HttpStatusCode Status, string Body)> script) : HttpMessageHandler

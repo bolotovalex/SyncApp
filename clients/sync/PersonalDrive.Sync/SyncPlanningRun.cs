@@ -29,7 +29,8 @@ public sealed class SyncPlanningRun(SqliteSyncState state, SyncJournalClient ser
         }
         cancellationToken.ThrowIfCancellationRequested();
         state.RegisterValidatedJob(job, roots);
-        return state.TrySavePlanningBatch(job.Id, checkpoint, view.Cursor, plan.Operations, plan.Converged, view.Entries) ? plan : null;
+        return state.TrySavePlanningBatch(job.Id, checkpoint, view.Cursor, plan.Operations, plan.Converged, view.Entries, plan.Conflicts)
+            ? plan : null;
     }
 
     private async Task<RemoteView> ReadSnapshotAsync(string resource, CancellationToken token)

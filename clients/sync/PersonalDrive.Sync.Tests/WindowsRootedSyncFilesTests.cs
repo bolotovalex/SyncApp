@@ -40,6 +40,19 @@ public sealed class WindowsRootedSyncFilesTests
             Assert.AreEqual("new", await File.ReadAllTextAsync(target));
             var previous = Path.Combine(root.FullName, ".personal-drive-sync-stage", replacement.ToString("N") + ".previous");
             Assert.AreEqual("abc", await File.ReadAllTextAsync(previous));
+            var conflict = Path.Combine(root.FullName, "Conflict " + replacement.ToString("N"));
+            await File.WriteAllTextAsync(conflict, "another edit");
+            await Assert.ThrowsExactlyAsync<IOException>(async () =>
+            {
+                if (OperatingSystem.IsWindows())
+                    await files.PreserveConflictAsync(job, replacement, "file", digest, default);
+            });
+            Assert.AreEqual("another edit", await File.ReadAllTextAsync(conflict));
+            Assert.AreEqual("abc", await File.ReadAllTextAsync(previous));
+            File.Move(conflict, conflict + ".occupied");
+            await files.PreserveConflictAsync(job, replacement, "file", digest, default);
+            await files.PreserveConflictAsync(job, replacement, "file", digest, default);
+            Assert.AreEqual("abc", await File.ReadAllTextAsync(conflict));
             await files.DeleteAsync(job, Guid.NewGuid(), "file", nextDigest, false, default);
             Assert.IsFalse(File.Exists(target));
             await files.CreateDirectoryAsync(job, Guid.NewGuid(), "empty", default);

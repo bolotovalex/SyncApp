@@ -4,6 +4,8 @@ public enum SyncDirection { TwoWay, UploadOnly, DownloadOnly, Backup }
 
 public enum SyncConflictKind { ConcurrentChange, PathCollision, EntryTypeChanged, NonEmptyDirectory }
 
+public enum ConflictChoice { Local, Server }
+
 public sealed record LocalSyncEntry(string Path, bool Directory, string Fingerprint);
 
 public sealed record SyncConflict(string Path, SyncConflictKind Kind, LocalSyncEntry? Local, SnapshotEntry? Remote);
@@ -15,6 +17,22 @@ public sealed record SyncPlan(
 
 public static class SyncPlanner
 {
+    internal static QueuedOperation Choose(SyncConflict conflict, ConflictChoice choice)
+    {
+        if (conflict.Kind != SyncConflictKind.ConcurrentChange ||
+            conflict.Local is { Directory: true } || conflict.Remote is { Directory: true })
+            throw new InvalidOperationException("This conflict requires a manual filesystem change before it can synchronize.");
+        var kind = choice switch
+        {
+            ConflictChoice.Local when conflict.Local is null => SyncOperationKind.DeleteRemote,
+            ConflictChoice.Local => SyncOperationKind.Upload,
+            ConflictChoice.Server when conflict.Remote is null => SyncOperationKind.DeleteLocal,
+            ConflictChoice.Server => SyncOperationKind.Download,
+            _ => throw new ArgumentOutOfRangeException(nameof(choice)),
+        };
+        return new(Guid.NewGuid(), kind, conflict.Path, conflict.Remote?.Revision, conflict.Local?.Fingerprint);
+    }
+
     public static SyncPlan Plan(SyncDirection direction, IReadOnlyList<LocalSyncEntry> local,
         IReadOnlyList<SnapshotEntry> remote, IReadOnlyList<FileBaseline> baselines,
         IReadOnlyList<QueuedOperation> pending, bool caseSensitivePaths, IReadOnlyList<string>? unavailable = null,
@@ -83,6 +101,11 @@ public static class SyncPlanner
                 continue;
             if (localChanged && remoteChanged)
             {
+                if (direction == SyncDirection.TwoWay && left is { Directory: false } && right is { Directory: false })
+                {
+                    operations.Add(new(Guid.NewGuid(), SyncOperationKind.KeepBothDownload, path, right.Revision, left.Fingerprint));
+                    continue;
+                }
                 conflicts.Add(new(path, SyncConflictKind.ConcurrentChange, left, right));
                 blocked.Add(path);
                 continue;

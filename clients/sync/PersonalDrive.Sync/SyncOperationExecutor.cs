@@ -5,10 +5,13 @@ namespace PersonalDrive.Sync;
 
 public interface IRootedSyncFiles
 {
+    Task VerifyAsync(JobIdentity job, string path, string? expectedFingerprint, CancellationToken cancellationToken);
     Task<Stream> OpenReadAsync(JobIdentity job, string path, CancellationToken cancellationToken);
     Task<Stream> OpenDownloadStagingAsync(JobIdentity job, Guid operation, CancellationToken cancellationToken);
     Task PublishDownloadAsync(JobIdentity job, Guid operation, string path, string? expectedFingerprint,
         string downloadedFingerprint, CancellationToken cancellationToken);
+    Task PreserveConflictAsync(JobIdentity job, Guid operation, string path, string expectedFingerprint,
+        CancellationToken cancellationToken);
     Task CreateDirectoryAsync(JobIdentity job, Guid operation, string path, CancellationToken cancellationToken);
     Task DeleteAsync(JobIdentity job, Guid operation, string path, string expectedFingerprint, bool directory,
         CancellationToken cancellationToken);
@@ -36,6 +39,7 @@ public sealed class SyncOperationExecutor(SyncJournalClient transport, SyncTrans
                     return new(path, uploaded.Digest, uploaded.Revision);
                 }
             case SyncOperationKind.Download:
+            case SyncOperationKind.KeepBothDownload:
                 TransferredRevision download;
                 await using (var stage = await files.OpenDownloadStagingAsync(job, operation.Id, cancellationToken).ConfigureAwait(false))
                 {
@@ -45,6 +49,8 @@ public sealed class SyncOperationExecutor(SyncJournalClient transport, SyncTrans
                         file.Flush(flushToDisk: true);
                 }
                 await files.PublishDownloadAsync(job, operation.Id, path, fingerprint, download.Digest, cancellationToken).ConfigureAwait(false);
+                if (operation.Kind == SyncOperationKind.KeepBothDownload)
+                    await files.PreserveConflictAsync(job, operation.Id, path, Require(fingerprint), cancellationToken).ConfigureAwait(false);
                 return new(path, download.Digest, download.Revision);
             case SyncOperationKind.CreateLocalDirectory:
                 await files.CreateDirectoryAsync(job, operation.Id, path, cancellationToken).ConfigureAwait(false);
@@ -55,10 +61,12 @@ public sealed class SyncOperationExecutor(SyncJournalClient transport, SyncTrans
                     operation.Kind == SyncOperationKind.DeleteLocalDirectory, cancellationToken).ConfigureAwait(false);
                 return new(path, null, null);
             case SyncOperationKind.CreateRemoteDirectory:
+                await files.VerifyAsync(job, path, fingerprint, cancellationToken).ConfigureAwait(false);
                 return new(path, Require(fingerprint), await ChangeRemoteAsync(job, remotePath, operation, true, true, cancellationToken)
                     .ConfigureAwait(false));
             case SyncOperationKind.DeleteRemote:
             case SyncOperationKind.DeleteRemoteDirectory:
+                await files.VerifyAsync(job, path, null, cancellationToken).ConfigureAwait(false);
                 await ChangeRemoteAsync(job, remotePath, operation, false, operation.Kind == SyncOperationKind.DeleteRemoteDirectory,
                     cancellationToken).ConfigureAwait(false);
                 return new(path, null, null);

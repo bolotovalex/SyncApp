@@ -30,9 +30,10 @@ public sealed class SyncPlannerTests
                 File("conflict", "r2", "remote"), File("unchanged", "r1", "same")],
             [new("conflict", "before", "r1")],
             [new(Guid.NewGuid(), SyncOperationKind.Upload, "pending", null, "previous")], false);
-        CollectionAssert.AreEquivalent(new[] { SyncConflictKind.PathCollision, SyncConflictKind.ConcurrentChange },
+        CollectionAssert.AreEquivalent(new[] { SyncConflictKind.PathCollision },
             plan.Conflicts.Select(conflict => conflict.Kind).ToArray());
-        CollectionAssert.AreEquivalent(new[] { "unchanged", "upload" }, plan.Operations.Select(operation => operation.Path).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "conflict", "unchanged", "upload" }, plan.Operations.Select(operation => operation.Path).ToArray());
+        Assert.AreEqual(SyncOperationKind.KeepBothDownload, plan.Operations.Single(operation => operation.Path == "conflict").Kind);
     }
 
     [TestMethod]

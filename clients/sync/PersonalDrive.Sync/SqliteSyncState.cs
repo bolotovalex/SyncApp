@@ -74,8 +74,18 @@ public sealed class SqliteSyncState
                     PRAGMA user_version=4;
                     """))
                     schema.ExecuteNonQuery();
-                break;
+                goto case 4;
             case 4:
+                using (var schema = Command(connection, transaction, """
+                    CREATE TABLE pending_conflicts (
+                        job_id TEXT NOT NULL REFERENCES jobs(id), path TEXT NOT NULL, state TEXT NOT NULL,
+                        PRIMARY KEY(job_id,path)
+                    );
+                    PRAGMA user_version=5;
+                    """))
+                    schema.ExecuteNonQuery();
+                break;
+            case 5:
                 break;
             default:
                 throw new InvalidOperationException("Unsupported synchronization database version.");
@@ -201,11 +211,11 @@ public sealed class SqliteSyncState
 
     public bool TryQueueBatch(Guid jobId, JobCheckpoint expected, string? cursor,
         IReadOnlyList<QueuedOperation> operations, IReadOnlyList<FileBaseline>? converged = null) =>
-        TrySavePlanningBatch(jobId, expected, cursor, operations, converged, null);
+        TrySavePlanningBatch(jobId, expected, cursor, operations, converged, null, null);
 
     internal bool TrySavePlanningBatch(Guid jobId, JobCheckpoint expected, string? cursor,
         IReadOnlyList<QueuedOperation> operations, IReadOnlyList<FileBaseline>? converged,
-        IReadOnlyList<SnapshotEntry>? remote)
+        IReadOnlyList<SnapshotEntry>? remote, IReadOnlyList<SyncConflict>? conflicts)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
@@ -224,16 +234,7 @@ public sealed class SqliteSyncState
             if (!Enum.IsDefined(operation.Kind))
                 throw new ArgumentOutOfRangeException(nameof(operations), "Unknown synchronization operation.");
             ArgumentException.ThrowIfNullOrWhiteSpace(operation.Path);
-            using var insert = Command(connection, transaction, """
-                INSERT INTO operation_queue(job_id, operation_id, kind, path, remote_revision, local_fingerprint)
-                    VALUES ($job, $operation, $kind, $path, $revision, $fingerprint)
-                ON CONFLICT(job_id, operation_id) DO UPDATE SET operation_id=excluded.operation_id
-                    WHERE kind=excluded.kind AND path=excluded.path AND remote_revision IS excluded.remote_revision
-                        AND local_fingerprint IS excluded.local_fingerprint
-                """, ("$job", Key(jobId)), ("$operation", Key(operation.Id)), ("$kind", (int)operation.Kind),
-                ("$path", operation.Path), ("$revision", operation.RemoteRevision), ("$fingerprint", operation.LocalFingerprint));
-            if (insert.ExecuteNonQuery() != 1)
-                throw new InvalidOperationException("The operation identifier is already in use for different work.");
+            WriteOperation(connection, transaction, jobId, operation);
         }
         if (converged is not null)
         {
@@ -254,8 +255,65 @@ public sealed class SqliteSyncState
                 insert.ExecuteNonQuery();
             }
         }
+        if (conflicts is not null)
+        {
+            using var clear = Command(connection, transaction,
+                "DELETE FROM pending_conflicts WHERE job_id=$job", ("$job", Key(jobId)));
+            clear.ExecuteNonQuery();
+            foreach (var conflict in conflicts)
+            {
+                using var insert = Command(connection, transaction, "INSERT INTO pending_conflicts VALUES($job,$path,$state)",
+                    ("$job", Key(jobId)), ("$path", conflict.Path), ("$state", System.Text.Json.JsonSerializer.Serialize(conflict)));
+                insert.ExecuteNonQuery();
+            }
+        }
         transaction.Commit();
         return true;
+    }
+
+    public IReadOnlyList<SyncConflict> ReadConflicts(Guid jobId)
+    {
+        using var connection = Open();
+        using var command = Command(connection, null,
+            "SELECT state FROM pending_conflicts WHERE job_id=$job ORDER BY path", ("$job", Key(jobId)));
+        using var reader = command.ExecuteReader();
+        var result = new List<SyncConflict>();
+        while (reader.Read())
+            result.Add(System.Text.Json.JsonSerializer.Deserialize<SyncConflict>(reader.GetString(0))!);
+        return result;
+    }
+
+    public bool TryResolveConflict(Guid jobId, SyncConflict conflict, ConflictChoice choice)
+    {
+        var operation = SyncPlanner.Choose(conflict, choice);
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using var remove = Command(connection, transaction,
+            "DELETE FROM pending_conflicts WHERE job_id=$job AND path=$path AND state=$state",
+            ("$job", Key(jobId)), ("$path", conflict.Path), ("$state", System.Text.Json.JsonSerializer.Serialize(conflict)));
+        if (remove.ExecuteNonQuery() != 1)
+            return false;
+        WriteOperation(connection, transaction, jobId, operation);
+        using var update = Command(connection, transaction,
+            "UPDATE jobs SET generation=generation+1 WHERE id=$job", ("$job", Key(jobId)));
+        update.ExecuteNonQuery();
+        transaction.Commit();
+        return true;
+    }
+
+    private static void WriteOperation(SqliteConnection connection, SqliteTransaction transaction, Guid jobId,
+        QueuedOperation operation)
+    {
+        using var insert = Command(connection, transaction, """
+            INSERT INTO operation_queue(job_id, operation_id, kind, path, remote_revision, local_fingerprint)
+                VALUES ($job, $operation, $kind, $path, $revision, $fingerprint)
+            ON CONFLICT(job_id, operation_id) DO UPDATE SET operation_id=excluded.operation_id
+                WHERE kind=excluded.kind AND path=excluded.path AND remote_revision IS excluded.remote_revision
+                    AND local_fingerprint IS excluded.local_fingerprint
+            """, ("$job", Key(jobId)), ("$operation", Key(operation.Id)), ("$kind", (int)operation.Kind),
+            ("$path", operation.Path), ("$revision", operation.RemoteRevision), ("$fingerprint", operation.LocalFingerprint));
+        if (insert.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("The operation identifier is already in use for different work.");
     }
 
     internal IReadOnlyList<SnapshotEntry>? ReadRemoteCache(Guid jobId, JobCheckpoint checkpoint)
