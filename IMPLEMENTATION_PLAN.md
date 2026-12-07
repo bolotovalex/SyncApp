@@ -346,3 +346,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Concurrent regular-file edits in a two-way job preserve the previous local bytes in a stable sibling conflict copy. Publication and copy recovery use the queue operation identifier. An occupied sibling with different content leaves the operation pending.
 - Other conflicts persist with the journal checkpoint. Explicit local or server choices stage a conditional operation only for the recorded observation. Case and entry-type conflicts continue to require manual path changes.
 - All twenty-five Windows tests passed. End-to-end two-client acceptance and full rename and deletion reconciliation remain open.
+
+### M4 job runner — 2026-12-07
+
+- Connected signal eligibility to planning and execution. A Windows integration test exercises the manual trigger through persisted planning, the M3 wire interface, verified download, and local publication. The server in this test is an in-process HTTP handler.
+- All twenty-six Windows tests passed. M4 remains in progress pending the real-server multi-client gate and full rename and deletion reconciliation.
