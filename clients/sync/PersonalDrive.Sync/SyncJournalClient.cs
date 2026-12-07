@@ -87,22 +87,28 @@ public sealed class SyncJournalClient
         if (cursor is not null)
             requestPath += "&cursor=" + Uri.EscapeDataString(cursor);
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(server, requestPath));
-        var token = await bearerToken(cancellationToken).ConfigureAwait(false);
-        ArgumentException.ThrowIfNullOrWhiteSpace(token);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        using var request = new HttpRequestMessage(HttpMethod.Get, requestPath);
+        using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.OK)
             throw new SyncReadException(response.StatusCode);
         return await response.Content.ReadFromJsonAsync<T>(cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidDataException("The synchronization response is empty.");
     }
 
-    private static bool ValidEntry(string? path, string? revision) =>
+    internal async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.RequestUri = new Uri(server, request.RequestUri!);
+        var token = await bearerToken(cancellationToken).ConfigureAwait(false);
+        ArgumentException.ThrowIfNullOrWhiteSpace(token);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static bool ValidEntry(string? path, string? revision) =>
         !string.IsNullOrWhiteSpace(revision) && !string.IsNullOrEmpty(path) &&
         !path.Contains('\\') && !path.Contains('\0') &&
         path.Split('/').All(component => component is not ("" or "." or ".."));
 
-    private static bool ValidDigest(string? digest) =>
+    internal static bool ValidDigest(string? digest) =>
         digest is { Length: 64 } && digest.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
 }

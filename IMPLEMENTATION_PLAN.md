@@ -319,3 +319,8 @@ The initial working tree contains the MIT license, ADR template, M0 design draft
 - Added persistent pause and schedule progress, with interval and daily catch-up anchored to the latest due occurrence. Daily runs occur once per local date. A skipped clock time moves to the first valid minute and an ambiguous time uses its earlier instant. Local and server hints cannot trigger scheduled or manual jobs.
 - Added BLAKE3 scanning and a planning pass that prepares the queue from a consistent M3 snapshot. Excluded and unavailable paths protect their subtrees and ancestors against inferred deletion.
 - All seventeen Windows tests passed. Queue execution, native root identity, end-to-end two-client tests and interactive conflict resolution remain open.
+
+### M4 transfer client — 2026-12-07
+
+- Implemented M3 block upload retries with the stable queued operation key, and revision-bound download resumption into private staging. The client verifies block and whole-content BLAKE3 hashes and skips verified staged blocks.
+- All nineteen Windows tests passed. Transfer tests use a protocol test handler and cover stored upload outcomes, corrupt response rejection and staging reuse.
